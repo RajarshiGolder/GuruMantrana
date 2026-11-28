@@ -1,8 +1,16 @@
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart';
+import '../../shared/filterable_list.dart';
+import '../../shared/password_dialogs.dart';
+import 'package:cloud_firestore/cloud_firestore.dart';
 import '../../../../core/constants/app_colors.dart';
-import '../../shared/summary_stat_card.dart';
-import '../data/coordinator_demo_data.dart';
+import '../../../../core/services/university_admin_service.dart';
+import '../../shared/empty_state.dart';
+import '../../shared/no_department_notice.dart';
+import '../../../../core/auth/rbac_models.dart';
+import '../../../../core/auth/rbac_service.dart';
+import '../../../../core/session/app_session.dart';
+import '../../admin/user_management/widgets/add_user_dialog.dart';
 
 class MentorManagementPage extends StatefulWidget {
   const MentorManagementPage({super.key});
@@ -12,166 +20,268 @@ class MentorManagementPage extends StatefulWidget {
 }
 
 class _MentorManagementPageState extends State<MentorManagementPage> {
-  String _searchQuery = '';
-  String? _selectedAvailability;
 
   @override
   Widget build(BuildContext context) {
-    final mentors = CoordinatorDemoData.mentors;
-    final activeMentors = mentors.where((m) => m.employmentStatus == 'Active').length;
-    final onLeaveMentors = mentors.where((m) => m.employmentStatus == 'On Leave').length;
-    final atCapacityMentors = mentors.where((m) => m.assignedStudentCount >= m.maxCapacity).length;
-
-    final filtered = mentors.where((m) {
-      final matchesSearch = _searchQuery.isEmpty ||
-          m.fullName.toLowerCase().contains(_searchQuery.toLowerCase()) ||
-          m.mentorId.toLowerCase().contains(_searchQuery.toLowerCase()) ||
-          m.email.toLowerCase().contains(_searchQuery.toLowerCase());
-      final matchesAvailability = _selectedAvailability == null || m.availability == _selectedAvailability;
-      return matchesSearch && matchesAvailability;
-    }).toList();
-
     return SingleChildScrollView(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           // Header
-          Text('Mentor Management', style: Theme.of(context).textTheme.headlineMedium),
-          const SizedBox(height: 8),
-          Text('View and monitor mentors belonging to the Computer Science department.', style: Theme.of(context).textTheme.bodyMedium),
-          const SizedBox(height: 32),
-
-          // Summary Stats
-          LayoutBuilder(
-            builder: (context, constraints) {
-              int crossAxisCount = constraints.maxWidth >= 1024 ? 4 : (constraints.maxWidth >= 600 ? 2 : 1);
-              return GridView.count(
-                crossAxisCount: crossAxisCount,
-                shrinkWrap: true,
-                physics: const NeverScrollableScrollPhysics(),
-                crossAxisSpacing: 16.0,
-                mainAxisSpacing: 16.0,
-                childAspectRatio: 1.8,
-                children: [
-                  SummaryStatCard(title: 'Total Mentors', value: '${mentors.length}', icon: Icons.badge_outlined),
-                  SummaryStatCard(title: 'Active Mentors', value: '$activeMentors', icon: Icons.how_to_reg_outlined),
-                  SummaryStatCard(title: 'Mentors on Leave', value: '$onLeaveMentors', icon: Icons.event_busy_outlined),
-                  SummaryStatCard(title: 'Mentors at Capacity', value: '$atCapacityMentors', icon: Icons.warning_amber_rounded),
-                ],
-              );
-            },
-          ),
-          const SizedBox(height: 32),
-
-          // Search & Filters
           Wrap(
+            alignment: WrapAlignment.spaceBetween,
+            crossAxisAlignment: WrapCrossAlignment.center,
             spacing: 16,
             runSpacing: 16,
             children: [
-              SizedBox(
-                width: 300,
-                child: TextField(
-                  decoration: InputDecoration(
-                    hintText: 'Search mentor name, ID or email...',
-                    prefixIcon: const Icon(Icons.search, color: AppColors.textSecondary),
-                    filled: true,
-                    fillColor: AppColors.inputBackground,
-                    contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
-                    border: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: const BorderSide(color: AppColors.border)),
-                    enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: const BorderSide(color: AppColors.border)),
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text('Teachers', style: Theme.of(context).textTheme.headlineMedium),
+                  const SizedBox(height: 8),
+                  Text(
+                    AppSession().departmentName == null
+                        ? 'View and manage teachers.'
+                        : 'Teachers of ${AppSession().departmentName}. Teachers also mentor the students assigned to them.',
+                    style: Theme.of(context).textTheme.bodyMedium,
                   ),
-                  onChanged: (val) => setState(() => _searchQuery = val),
-                ),
+                ],
               ),
-              SizedBox(
-                width: 220,
-                child: DropdownButtonFormField<String>(
-                  // ignore: deprecated_member_use
-                  value: _selectedAvailability,
-                  decoration: InputDecoration(
-                    hintText: 'Availability',
-                    filled: true,
-                    fillColor: AppColors.inputBackground,
-                    contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
-                    border: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: const BorderSide(color: AppColors.border)),
-                    enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: const BorderSide(color: AppColors.border)),
+              if (RbacService().can('mentors', RbacAction.create) && !UniversityAdminService().isMissingDepartment)
+                ElevatedButton.icon(
+                  onPressed: () => showDialog(
+                    context: context,
+                    barrierDismissible: false,
+                    builder: (_) => const AddUserDialog(role: 'Mentor'),
                   ),
-                  items: ['All', 'Available', 'Limited Availability', 'Unavailable'].map((a) {
-                    return DropdownMenuItem(value: a == 'All' ? null : a, child: Text(a, style: const TextStyle(fontSize: 14)));
-                  }).toList(),
-                  onChanged: (val) => setState(() => _selectedAvailability = val),
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: AppColors.accent,
+                    foregroundColor: AppColors.textPrimary,
+                    elevation: 0,
+                    padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                  ),
+                  icon: const Icon(Icons.person_add_outlined, size: 18),
+                  label: const Text('Add Teacher', style: TextStyle(fontWeight: FontWeight.w600)),
                 ),
-              ),
             ],
           ),
-          const SizedBox(height: 24),
+          if (UniversityAdminService().isMissingDepartment) ...[
+            const SizedBox(height: 16),
+            const NoDepartmentNotice(),
+          ],
+          const SizedBox(height: 32),
 
-          // Mentor Table / Cards
-          ListView.separated(
-            shrinkWrap: true,
-            physics: const NeverScrollableScrollPhysics(),
-            itemCount: filtered.length,
-            separatorBuilder: (context, index) => const SizedBox(height: 16),
-            itemBuilder: (context, index) {
-              final mentor = filtered[index];
-              final isAtCapacity = mentor.assignedStudentCount >= mentor.maxCapacity;
+          // Realtime Mentor DataTable (search, filters and sorting inside)
+          _buildMentorTable(),
+          const SizedBox(height: 48),
+        ],
+      ),
+    );
+  }
 
-              return Container(
-                padding: const EdgeInsets.all(20),
-                decoration: BoxDecoration(
-                  color: AppColors.inputBackground,
-                  borderRadius: BorderRadius.circular(20),
-                  border: Border.all(color: AppColors.containerBorder),
-                ),
-                child: Row(
-                  children: [
-                    CircleAvatar(
-                      radius: 24,
-                      backgroundColor: AppColors.accent,
-                      child: Text(mentor.fullName[0], style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 18, color: AppColors.textPrimary)),
-                    ),
-                    const SizedBox(width: 16),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Row(
-                            children: [
-                              Text(mentor.fullName, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 16)),
-                              const SizedBox(width: 8),
-                              Text('(${mentor.mentorId})', style: const TextStyle(fontSize: 12, color: AppColors.textSecondary)),
-                            ],
-                          ),
-                          const SizedBox(height: 4),
-                          Text('${mentor.designation} • ${mentor.email} • ${mentor.phone}', style: const TextStyle(fontSize: 13, color: AppColors.textSecondary)),
+  final _teachersStream = UniversityAdminService().streamMentors();
+  final _studentsStream = UniversityAdminService().streamStudents();
+
+  /// How many students each teacher mentors, from the students' records.
+  Map<String, int> _menteeCounts(QuerySnapshot? students) {
+    final counts = <String, int>{};
+    for (final d in students?.docs ?? const []) {
+      final id = (d.data() as Map<String, dynamic>)['assignedMentorId'] as String?;
+      if (id != null) counts[id] = (counts[id] ?? 0) + 1;
+    }
+    return counts;
+  }
+
+  Widget _buildMentorTable() {
+    return StreamBuilder<QuerySnapshot>(
+      stream: _studentsStream,
+      builder: (context, studentSnap) => _buildMentorTableWith(_menteeCounts(studentSnap.data)),
+    );
+  }
+
+  Widget _buildMentorTableWith(Map<String, int> menteeCounts) {
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(24),
+      decoration: BoxDecoration(
+        color: AppColors.inputBackground,
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: AppColors.containerBorder),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Text('Department Teachers', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700, color: AppColors.textPrimary)),
+          const SizedBox(height: 16),
+          StreamBuilder<QuerySnapshot>(
+            stream: _teachersStream,
+            builder: (context, snapshot) {
+              if (snapshot.connectionState == ConnectionState.waiting) {
+                return const Center(child: Padding(
+                  padding: EdgeInsets.all(32.0),
+                  child: CircularProgressIndicator(),
+                ));
+              }
+              if (snapshot.hasError) {
+                return Center(child: Text('Error loading mentors: ${snapshot.error}', style: const TextStyle(color: Colors.red)));
+              }
+
+              final docs = snapshot.data?.docs ?? [];
+              if (docs.isEmpty) {
+                return const EmptyState(icon: Icons.badge_outlined, message: 'No teachers in this department yet.');
+              }
+
+              return FilterableList<QueryDocumentSnapshot>(
+                items: docs,
+                searchHint: 'Search teacher name, ID or email',
+                searchText: (d) {
+                  final m = d.data() as Map<String, dynamic>;
+                  return '${m['fullName']} ${m['employeeId']} ${m['email']} ${m['designation']}';
+                },
+                filters: [
+                  ListFilter('Designation', (d) => '${(d.data() as Map)['designation'] ?? ''}'),
+                  ListFilter('Employment status', (d) => '${(d.data() as Map)['employmentStatus'] ?? 'Active'}'),
+                ],
+                sorts: [
+                  ListSort('Name', (d) => (d.data() as Map)['fullName'] as String?),
+                  ListSort('Most mentees', (d) => menteeCounts[d.id] ?? 0, descending: true),
+                  ListSort('Designation', (d) => (d.data() as Map)['designation'] as String?),
+                ],
+                builder: (context, filtered) => 
+LayoutBuilder(
+                builder: (context, constraints) {
+                  return SingleChildScrollView(
+                    scrollDirection: Axis.horizontal,
+                    child: ConstrainedBox(
+                      constraints: BoxConstraints(minWidth: constraints.maxWidth),
+                      child: DataTable(
+                        dataRowMaxHeight: 72.0,
+                        dataRowMinHeight: 72.0,
+                        horizontalMargin: 16.0,
+                        columnSpacing: 24.0,
+                        headingRowColor: WidgetStateProperty.all(AppColors.background),
+                        columns: const [
+                          DataColumn(label: Expanded(child: Text('Teacher', style: TextStyle(fontWeight: FontWeight.w600)))),
+                          DataColumn(label: Text('Contact', style: TextStyle(fontWeight: FontWeight.w600))),
+                          DataColumn(label: Text('Placement', style: TextStyle(fontWeight: FontWeight.w600))),
+                          DataColumn(label: Text('Mentees', style: TextStyle(fontWeight: FontWeight.w600))),
+                          DataColumn(label: Text('Status', style: TextStyle(fontWeight: FontWeight.w600))),
+                          DataColumn(label: Text('Actions', style: TextStyle(fontWeight: FontWeight.w600))),
                         ],
+                        rows: filtered.map((doc) {
+                          final data = doc.data() as Map<String, dynamic>;
+                          final status = (data['employmentStatus'] as String?) ?? 'Active';
+                          final isActive = status == 'Active';
+                          final assignedCount = menteeCounts[doc.id] ?? 0;
+
+                          return DataRow(
+                            cells: [
+                              DataCell(
+                                Row(
+                                  children: [
+                                    CircleAvatar(
+                                      radius: 20,
+                                      backgroundColor: AppColors.accent,
+                                      child: Text(
+                                        data['fullName'] != null && data['fullName'].toString().isNotEmpty ? data['fullName'][0].toUpperCase() : 'M',
+                                        style: const TextStyle(fontWeight: FontWeight.w700, color: AppColors.textPrimary),
+                                      ),
+                                    ),
+                                    const SizedBox(width: 12),
+                                    Expanded(
+                                      child: Column(
+                                        crossAxisAlignment: CrossAxisAlignment.start,
+                                        mainAxisAlignment: MainAxisAlignment.center,
+                                        children: [
+                                          Text(data['fullName'] ?? 'Unknown', style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 14), maxLines: 1, overflow: TextOverflow.ellipsis),
+                                          const SizedBox(height: 2),
+                                          Text('ID: ${data['employeeId'] ?? doc.id}', style: const TextStyle(fontSize: 12, color: AppColors.textSecondary)),
+                                        ],
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              DataCell(
+                                Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  mainAxisAlignment: MainAxisAlignment.center,
+                                  children: [
+                                    Text(data['email'] ?? 'N/A', style: const TextStyle(fontWeight: FontWeight.w500, fontSize: 13)),
+                                    const SizedBox(height: 4),
+                                    Text(data['phone'] ?? 'N/A', style: const TextStyle(fontSize: 12, color: AppColors.textSecondary)),
+                                  ],
+                                ),
+                              ),
+                              DataCell(
+                                Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  mainAxisAlignment: MainAxisAlignment.center,
+                                  children: [
+                                    Text('${data['designation'] ?? 'Teacher'}', style: const TextStyle(fontWeight: FontWeight.w500, fontSize: 13)),
+                                    const SizedBox(height: 4),
+                                    Text('Dept: ${data['department'] ?? '—'}', style: const TextStyle(fontSize: 12, color: AppColors.textSecondary)),
+                                  ],
+                                ),
+                              ),
+                              DataCell(
+                                Container(
+                                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                                  decoration: BoxDecoration(
+                                    color: AppColors.accent.withValues(alpha: 0.15),
+                                    borderRadius: BorderRadius.circular(8),
+                                  ),
+                                  child: Text(
+                                    '$assignedCount mentee${assignedCount == 1 ? '' : 's'}',
+                                    style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: AppColors.textPrimary),
+                                  ),
+                                ),
+                              ),
+                              DataCell(
+                                Container(
+                                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                                  decoration: BoxDecoration(
+                                    color: isActive ? Colors.green.shade50 : Colors.orange.shade50,
+                                    borderRadius: BorderRadius.circular(8),
+                                  ),
+                                  child: Text(
+                                    status,
+                                    style: TextStyle(
+                                      fontSize: 12,
+                                      fontWeight: FontWeight.w600,
+                                      color: isActive ? Colors.green.shade900 : Colors.orange.shade900,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                              DataCell(
+                                PopupMenuButton<String>(
+                                  onSelected: (val) {
+                                    if (val == 'edit') {
+                                      showDialog(context: context, builder: (_) => AddUserDialog(existingAdmin: data, docId: doc.id, role: data['role'] ?? 'Mentor'));
+                                    } else if (val == 'password') {
+                                      showUserPasswordDialog(context, doc.id, data);
+                                    }
+                                  },
+                                  itemBuilder: (context) => const [
+                                    PopupMenuItem(value: 'edit', child: Text('Edit Teacher', style: TextStyle(fontSize: 13))),
+                                    PopupMenuItem(value: 'password', child: Text('Set / Reset Password', style: TextStyle(fontSize: 13))),
+                                  ],
+                                  icon: const Icon(Icons.more_vert, color: AppColors.textSecondary),
+                                ),
+                              ),
+                            ],
+                          );
+                        }).toList(),
                       ),
                     ),
-                    const SizedBox(width: 16),
-                    Column(
-                      crossAxisAlignment: CrossAxisAlignment.end,
-                      children: [
-                        Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                          decoration: BoxDecoration(
-                            color: isAtCapacity ? Colors.red.shade50 : AppColors.accent.withValues(alpha: 0.15),
-                            borderRadius: BorderRadius.circular(8),
-                          ),
-                          child: Text(
-                            '${mentor.assignedStudentCount}/${mentor.maxCapacity} Capacity',
-                            style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: isAtCapacity ? Colors.red.shade900 : AppColors.textPrimary),
-                          ),
-                        ),
-                        const SizedBox(height: 6),
-                        Text('Status: ${mentor.availability}', style: const TextStyle(fontSize: 12, color: AppColors.textSecondary)),
-                      ],
-                    ),
-                  ],
-                ),
+                  );
+                },
+              ),
               );
             },
           ),
-          const SizedBox(height: 48),
         ],
       ),
     );

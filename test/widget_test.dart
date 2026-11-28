@@ -10,12 +10,11 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:mantrana/app/app.dart';
 
 void main() {
-  testWidgets('Login page displays welcome text', (WidgetTester tester) async {
+  testWidgets('Login page displays branding', (WidgetTester tester) async {
     // Build our app and trigger a frame.
     await tester.pumpWidget(const MantranaApp());
 
-    // Verify that the login page displays the welcome text.
-    expect(find.text('Welcome back.'), findsOneWidget);
-    expect(find.text('Sign in to continue to Mantrana.'), findsOneWidget);
+    // Verify that the login page displays the branding.
+    expect(find.text('Mantrana'), findsOneWidget);
   });
 }

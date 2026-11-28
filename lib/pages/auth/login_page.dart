@@ -1,5 +1,9 @@
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart';
+import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:firebase_auth/firebase_auth.dart';
+import '../../core/auth/auth_service.dart';
+import '../../core/auth/session_service.dart';
 import '../../core/constants/app_colors.dart';
 import '../../core/widgets/geometric_background.dart';
 import '../../app/routes.dart';
@@ -17,7 +21,7 @@ class _LoginPageState extends State<LoginPage> {
   final _passwordController = TextEditingController();
   
   bool _obscurePassword = true;
-  bool _isLoading = false;
+  bool _isLoading = true; // until the remembered-login check finishes
 
   @override
   void dispose() {
@@ -26,28 +30,159 @@ class _LoginPageState extends State<LoginPage> {
     super.dispose();
   }
 
-  void _handleLogin() async {
-    // Hide keyboard
-    FocusScope.of(context).unfocus();
+  @override
+  void initState() {
+    super.initState();
+    _restoreSession();
+  }
 
-    if (_formKey.currentState?.validate() ?? false) {
-      setState(() {
-        _isLoading = true;
-      });
-      
-      // Simulate network request (Do not implement fake authentication flow as per instructions)
-      // We will just show a loading state for 1.5 seconds then stop.
-      await Future.delayed(const Duration(milliseconds: 1500));
-      
-      if (mounted) {
-        setState(() {
-          _isLoading = false;
-        });
-        
-        // Navigate to the Dashboard
-        Navigator.of(context).pushReplacementNamed('/dashboard');
+  /// If the browser still remembers a Firebase login (e.g. after a page
+  /// reload), go straight to the dashboard.
+  Future<void> _restoreSession() async {
+    final restored = await SessionService().restore();
+    if (!mounted) return;
+    if (restored) {
+      // After a reload on /dashboard this page sits underneath it; only
+      // navigate when it is the page being shown.
+      if (ModalRoute.of(context)?.isCurrent ?? true) {
+        Navigator.of(context).pushReplacementNamed(AppRoutes.dashboard);
+      }
+    } else {
+      setState(() => _isLoading = false);
+    }
+  }
+
+  void _handleLogin() async {
+    FocusScope.of(context).unfocus();
+    if (!(_formKey.currentState?.validate() ?? false)) return;
+
+    final id = _emailController.text.trim();
+    final pwd = _passwordController.text.trim();
+    setState(() => _isLoading = true);
+
+    String? loginError;
+    var signedIn = false;
+
+    // 1. Built-in demo logins (e.g. madmin / madmin).
+    final lowerId = id.toLowerCase();
+    final demoId = lowerId.endsWith('@university.edu') ? lowerId.split('@').first : lowerId;
+    if (SessionService.demoRoles.containsKey(demoId) && pwd == demoId) {
+      await _signInDemo(demoId);
+      SessionService().startDemo(demoId);
+      signedIn = true;
+    } else {
+      // 2. Real accounts: Firebase Authentication, then the user's record.
+      try {
+        final account = await _signInAccount(id, pwd);
+        if (account != null) {
+          loginError = await SessionService().startForUser(account);
+          if (loginError == null) {
+            signedIn = true;
+          } else {
+            await AuthService().signOut();
+          }
+        }
+      } on FirebaseAuthException catch (e) {
+        loginError = AuthService.messageFor(e);
+      } catch (e) {
+        debugPrint('Sign-in failed: $e');
+        loginError = 'Sign-in failed. Check your connection and try again.';
       }
     }
+
+    if (!mounted) return;
+    setState(() => _isLoading = false);
+    if (!signedIn) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(loginError ?? 'Invalid Credentials. Verify your User ID and Password.'),
+          behavior: SnackBarBehavior.floating,
+          backgroundColor: Colors.redAccent,
+        ),
+      );
+      return;
+    }
+    Navigator.of(context).pushReplacementNamed(AppRoutes.dashboard);
+  }
+
+  /// Demo logins are backed by real Firebase logins with fixed internal
+  /// passwords, created on first use, so the demo works without any real
+  /// email inbox and survives page reloads. If Firebase sign-in is
+  /// unavailable the demo still opens, just without a Firebase session.
+  Future<void> _signInDemo(String demoId) async {
+    final email = SessionService.demoEmail(demoId);
+    final password = SessionService.demoPassword(demoId);
+    try {
+      await AuthService().signIn(email: email, password: password);
+    } on FirebaseAuthException catch (e) {
+      if (!AuthService.isBadCredentials(e)) {
+        debugPrint('Demo sign-in without Firebase session: ${e.code}');
+        return;
+      }
+      try {
+        await AuthService().registerAndSignIn(email: email, password: password);
+      } on FirebaseAuthException catch (e) {
+        debugPrint('Demo sign-in without Firebase session: ${e.code}');
+      }
+    }
+  }
+
+  /// Signs a real account in and returns its user record, or null when the
+  /// email has no record. Accounts created before Firebase sign-in (with a
+  /// stored password) are moved to a Firebase login on their first sign-in,
+  /// and the stored password is removed.
+  Future<QueryDocumentSnapshot<Map<String, dynamic>>?> _signInAccount(String email, String password) async {
+    final users = FirebaseFirestore.instance.collection('users');
+    var authAvailable = true;
+    try {
+      final user = await AuthService().signIn(email: email, password: password);
+      // The record linked to this login; otherwise one with this email that
+      // is not linked to any login yet.
+      final byUid = await users.where('authUid', isEqualTo: user.uid).limit(1).get();
+      QueryDocumentSnapshot<Map<String, dynamic>>? doc = byUid.docs.firstOrNull;
+      if (doc == null) {
+        final byEmail = await users.where('email', isEqualTo: email).where('authUid', isNull: true).limit(1).get();
+        doc = byEmail.docs.firstOrNull;
+        if (doc != null) await doc.reference.update({'authUid': user.uid});
+      }
+      if (doc == null) {
+        await AuthService().signOut();
+        return null;
+      }
+      // The security rules identify the user through this link.
+      await AuthService().linkAccount(user.uid, doc.id);
+      return doc;
+    } on FirebaseAuthException catch (e) {
+      if (AuthService.isNotConfigured(e)) {
+        authAvailable = false;
+      } else if (!AuthService.isBadCredentials(e)) {
+        rethrow;
+      }
+    }
+
+    // No Firebase login yet: an older account with a stored password. Under
+    // the security rules this lookup is refused before sign-in, which simply
+    // means the details are wrong.
+    final QuerySnapshot<Map<String, dynamic>> byEmail;
+    try {
+      byEmail = await users.where('email', isEqualTo: email).get();
+    } on FirebaseException {
+      throw FirebaseAuthException(code: 'invalid-credential');
+    }
+    final legacy = byEmail.docs.where((d) => d.data()['authUid'] == null && d.data()['password'] == password);
+    if (legacy.isEmpty) {
+      throw FirebaseAuthException(code: 'invalid-credential');
+    }
+    final doc = legacy.first;
+    if (!authAvailable || AuthService.passwordProblem(password) != null) {
+      // Firebase sign-in is not set up yet, or the password is too short
+      // for it: keep the old sign-in for now.
+      return doc;
+    }
+    final user = await AuthService().registerAndSignIn(email: email, password: password);
+    await doc.reference.update({'authUid': user.uid, 'password': FieldValue.delete()});
+    await AuthService().linkAccount(user.uid, doc.id);
+    return doc;
   }
 
   @override
@@ -59,14 +194,13 @@ class _LoginPageState extends State<LoginPage> {
           child: Center(
             child: SingleChildScrollView(
               physics: const ClampingScrollPhysics(),
-              // Outer padding to prevent the container from touching the screen edges on mobile
               padding: const EdgeInsets.symmetric(vertical: 24.0, horizontal: 24.0),
               child: ConstrainedBox(
                 constraints: const BoxConstraints(maxWidth: 420),
                 child: Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 32.0, vertical: 48.0),
+                  padding: const EdgeInsets.symmetric(horizontal: 32.0, vertical: 40.0),
                   decoration: BoxDecoration(
-                    color: AppColors.inputBackground, // White surface
+                    color: AppColors.inputBackground,
                     borderRadius: BorderRadius.circular(24.0),
                     border: Border.all(
                       color: AppColors.containerBorder,
@@ -79,7 +213,15 @@ class _LoginPageState extends State<LoginPage> {
                       mainAxisAlignment: MainAxisAlignment.center,
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
-                        // 1. Branding (Minimalist)
+                        // Branding
+                        Center(
+                          child: Image.asset(
+                            'MantranaLogo.png',
+                            height: 150,
+                            fit: BoxFit.contain,
+                          ),
+                        ),
+                        const SizedBox(height: 12),
                         const Text(
                           'Mantrana',
                           textAlign: TextAlign.center,
@@ -90,21 +232,9 @@ class _LoginPageState extends State<LoginPage> {
                             color: AppColors.textPrimary,
                           ),
                         ),
-                        const SizedBox(height: 48),
+                        const SizedBox(height: 28),
                         
-                        // 2. Welcome Section
-                        Text(
-                          'Welcome back.',
-                          style: Theme.of(context).textTheme.headlineMedium,
-                        ),
-                        const SizedBox(height: 8),
-                        Text(
-                          'Sign in to continue to Mantrana.',
-                          style: Theme.of(context).textTheme.bodyMedium,
-                        ),
-                        const SizedBox(height: 32),
-                        
-                        // 3. Email Input
+                        // Email Input
                         const Text(
                           'Email address',
                           style: TextStyle(
@@ -124,18 +254,14 @@ class _LoginPageState extends State<LoginPage> {
                           ),
                           validator: (value) {
                             if (value == null || value.trim().isEmpty) {
-                              return 'Please enter your email';
-                            }
-                            // Basic email validation
-                            if (!RegExp(r'^[\w-\.]+@([\w-]+\.)+[\w-]{2,4}$').hasMatch(value.trim())) {
-                              return 'Please enter a valid email address';
+                              return 'Please enter Email address';
                             }
                             return null;
                           },
                         ),
                         const SizedBox(height: 20),
                         
-                        // 4. Password Input
+                        // Password Input
                         const Text(
                           'Password',
                           style: TextStyle(
@@ -175,12 +301,14 @@ class _LoginPageState extends State<LoginPage> {
                           },
                         ),
                         
-                        // 5. Forgot Password Navigation
+                        // Forgot Password
                         Align(
                           alignment: Alignment.centerLeft,
                           child: TextButton(
                             onPressed: () {
-                              // Navigate to forgot password page
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                const SnackBar(content: Text('Ask your university administrator to reset your password.')),
+                              );
                             },
                             style: TextButton.styleFrom(
                               padding: const EdgeInsets.symmetric(vertical: 12),
@@ -190,16 +318,16 @@ class _LoginPageState extends State<LoginPage> {
                             child: const Text(
                               'Forgot Password?',
                               style: TextStyle(
-                                fontSize: 14,
+                                fontSize: 13,
                                 color: AppColors.textSecondary,
                                 fontWeight: FontWeight.w500,
                               ),
                             ),
                           ),
                         ),
-                        const SizedBox(height: 24),
+                        const SizedBox(height: 20),
                         
-                        // 6. Sign In Button
+                        // Sign In Button
                         ElevatedButton(
                           onPressed: _isLoading ? null : _handleLogin,
                           child: _isLoading
@@ -213,39 +341,9 @@ class _LoginPageState extends State<LoginPage> {
                                 )
                               : const Text('Sign In'),
                         ),
-                        
-                        const SizedBox(height: 24),
-                        
-                        // // 7. Registration Navigation
-                        // Wrap(
-                        //   alignment: WrapAlignment.center,
-                        //   children: [
-                        //     const Text(
-                        //       "Don't have an account? ",
-                        //       style: TextStyle(
-                        //         color: AppColors.textSecondary,
-                        //         fontSize: 14,
-                        //       ),
-                        //     ),
-                        //     GestureDetector(
-                        //       onTap: () {
-                        //         // Navigate to registration page
-                        //       },
-                        //       child: const Text(
-                        //         "Create one",
-                        //         style: TextStyle(
-                        //           color: AppColors.textPrimary,
-                        //           fontWeight: FontWeight.w600,
-                        //           fontSize: 14,
-                        //         ),
-                        //       ),
-                        //     ),
-                        //   ],
-                        // ),
-                        //
-                        // const SizedBox(height: 16),
-                        
-                        // 8. Guardian Guest Access (Minimalist Link)
+                        const SizedBox(height: 20),
+
+                        // Guardian Guest Access Link
                         Wrap(
                           alignment: WrapAlignment.center,
                           children: [

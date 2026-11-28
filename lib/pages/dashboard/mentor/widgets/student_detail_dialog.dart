@@ -1,6 +1,7 @@
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart';
 import '../../../../core/constants/app_colors.dart';
+import '../../../../core/services/university_data_service.dart';
 import '../models/student_model.dart';
 
 class StudentDetailDialog extends StatelessWidget {
@@ -15,6 +16,7 @@ class StudentDetailDialog extends StatelessWidget {
   Widget build(BuildContext context) {
     final Size screenSize = MediaQuery.of(context).size;
     final double dialogWidth = screenSize.width > 700 ? 620 : screenSize.width * 0.95;
+    final complaints = UniversityDataService().getTeacherComplaints().where((c) => c.studentId == student.studentId).toList();
 
     return Dialog(
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
@@ -22,7 +24,7 @@ class StudentDetailDialog extends StatelessWidget {
       backgroundColor: Colors.transparent,
       child: Container(
         width: dialogWidth,
-        constraints: const BoxConstraints(maxHeight: 650),
+        constraints: const BoxConstraints(maxHeight: 680),
         padding: const EdgeInsets.all(28),
         decoration: BoxDecoration(
           color: AppColors.inputBackground,
@@ -133,7 +135,50 @@ class StudentDetailDialog extends StatelessWidget {
                     ]),
                     const SizedBox(height: 20),
 
-                    _buildSectionHeader('3. Mentoring & Progress Summary'),
+                    _buildSectionHeader('3. Course Teacher Complaints & Flags'),
+                    if (complaints.isEmpty)
+                      Container(
+                        padding: const EdgeInsets.all(12),
+                        decoration: BoxDecoration(color: AppColors.background, borderRadius: BorderRadius.circular(10)),
+                        child: const Text('No complaints flagged by course teachers for this mentee.', style: TextStyle(fontSize: 12, color: AppColors.textSecondary)),
+                      )
+                    else
+                      ListView.separated(
+                        shrinkWrap: true,
+                        physics: const NeverScrollableScrollPhysics(),
+                        itemCount: complaints.length,
+                        separatorBuilder: (context, index) => const SizedBox(height: 10),
+                        itemBuilder: (context, index) {
+                          final comp = complaints[index];
+                          return Container(
+                            padding: const EdgeInsets.all(12),
+                            decoration: BoxDecoration(
+                              color: Colors.red.shade50,
+                              borderRadius: BorderRadius.circular(12),
+                              border: Border.all(color: Colors.red.shade100),
+                            ),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Row(
+                                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                                  children: [
+                                    Text('${comp.courseCode} — ${comp.issueCategory}', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13, color: Colors.red.shade900)),
+                                    Text('${comp.timestamp.day}/${comp.timestamp.month}/${comp.timestamp.year}', style: TextStyle(fontSize: 11, color: Colors.red.shade800)),
+                                  ],
+                                ),
+                                const SizedBox(height: 4),
+                                Text('Flagged by: ${comp.teacherName}', style: TextStyle(fontSize: 12, color: Colors.red.shade900)),
+                                const SizedBox(height: 6),
+                                Text(comp.description, style: TextStyle(fontSize: 12, color: Colors.red.shade900)),
+                              ],
+                            ),
+                          );
+                        },
+                      ),
+                    const SizedBox(height: 20),
+
+                    _buildSectionHeader('4. Mentoring Notes'),
                     Container(
                       padding: const EdgeInsets.all(16),
                       decoration: BoxDecoration(
@@ -144,7 +189,7 @@ class StudentDetailDialog extends StatelessWidget {
                       child: const Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Text('Recent Notes:', style: TextStyle(fontWeight: FontWeight.w600, fontSize: 13)),
+                          Text('Recent Advisory Notes:', style: TextStyle(fontWeight: FontWeight.w600, fontSize: 13)),
                           SizedBox(height: 6),
                           Text(
                             'Regular attendance maintained. Recommended to participate in study group sessions before end-semester examinations.',

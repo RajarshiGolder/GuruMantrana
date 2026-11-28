@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "251842146532",
+    "project_id": "mantrana-71007",
+    "storage_bucket": "mantrana-71007.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:251842146532:android:1a7e29d2c4bd7ebfef3cf1",
+        "android_client_info": {
+          "package_name": "com.golder.mantrana"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyDgmlYl_Owd46BBwq8FH74e1KUjRUuihh8"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

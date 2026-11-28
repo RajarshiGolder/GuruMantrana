@@ -46,3 +46,9 @@ app.*.map.json
 
 # Widget Preview related
 .widget_preview/
+
+# Local-only files (MANTRANA)
+android/build/
+.claude/
+# Demo logins with working passwords - keep private
+demo-accounts.md

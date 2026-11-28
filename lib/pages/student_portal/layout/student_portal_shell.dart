@@ -3,13 +3,19 @@ import 'package:flutter/material.dart';
 import '../../../../core/constants/app_colors.dart';
 import '../../../../core/widgets/geometric_background.dart';
 import '../../dashboard/widgets/notification_bell.dart';
-import '../data/student_portal_demo_data.dart';
+import '../data/student_portal_data.dart';
+import '../../../core/session/app_session.dart';
+import '../../../core/auth/rbac_service.dart';
+import '../../../core/auth/auth_service.dart';
 
 class StudentPortalShell extends StatelessWidget {
   final Widget child;
   final int selectedIndex;
   final ValueChanged<int> onItemSelected;
   final ValueChanged<String>? onRoleChanged;
+  final VoidCallback? onProfileTap;
+  final String? title;
+  final String? subtitle;
 
   const StudentPortalShell({
     super.key,
@@ -17,11 +23,14 @@ class StudentPortalShell extends StatelessWidget {
     required this.selectedIndex,
     required this.onItemSelected,
     this.onRoleChanged,
+    this.onProfileTap,
+    this.title,
+    this.subtitle,
   });
 
   @override
   Widget build(BuildContext context) {
-    const profile = StudentPortalDemoData.profile;
+    final profile = StudentPortalScope.of(context).profile;
 
     return LayoutBuilder(
       builder: (context, constraints) {
@@ -70,7 +79,38 @@ class StudentPortalShell extends StatelessWidget {
                                 ),
                                 const SizedBox(width: 16),
                               ],
-                              const Spacer(),
+                              if (title != null)
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    children: [
+                                      Text(
+                                        title!,
+                                        style: const TextStyle(
+                                          fontSize: 20,
+                                          fontWeight: FontWeight.w700,
+                                          color: AppColors.textPrimary,
+                                        ),
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                      ),
+                                      if (subtitle != null) ...[
+                                        const SizedBox(height: 2),
+                                        Text(
+                                          subtitle!,
+                                          style: const TextStyle(
+                                            fontSize: 13,
+                                            color: AppColors.textSecondary,
+                                          ),
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                        ),
+                                      ],
+                                    ],
+                                  ),
+                                )
+                              else
+                                const Spacer(),
                               const NotificationBell(),
                               const SizedBox(width: 16),
                               _buildStudentHeaderBadge(context, profile),
@@ -99,55 +139,9 @@ class StudentPortalShell extends StatelessWidget {
   }
 
   Widget _buildStudentHeaderBadge(BuildContext context, profile) {
-    return PopupMenuButton<String>(
-      tooltip: 'Switch Workspace Role',
-      onSelected: (role) {
-        if (onRoleChanged != null) {
-          onRoleChanged!(role);
-        }
-      },
-      itemBuilder: (context) => [
-        const PopupMenuItem(
-          value: 'Student Portal',
-          child: Row(
-            children: [
-              Icon(Icons.face_outlined, size: 18),
-              SizedBox(width: 12),
-              Text('Student Portal Preview'),
-            ],
-          ),
-        ),
-        const PopupMenuItem(
-          value: 'Department Coordinator',
-          child: Row(
-            children: [
-              Icon(Icons.business_outlined, size: 18),
-              SizedBox(width: 12),
-              Text('Switch to Coordinator Workspace'),
-            ],
-          ),
-        ),
-        const PopupMenuItem(
-          value: 'Mentor',
-          child: Row(
-            children: [
-              Icon(Icons.school_outlined, size: 18),
-              SizedBox(width: 12),
-              Text('Switch to Mentor Workspace'),
-            ],
-          ),
-        ),
-        const PopupMenuItem(
-          value: 'University Admin',
-          child: Row(
-            children: [
-              Icon(Icons.admin_panel_settings_outlined, size: 18),
-              SizedBox(width: 12),
-              Text('Switch to Admin Workspace'),
-            ],
-          ),
-        ),
-      ],
+    return InkWell(
+      onTap: onProfileTap,
+      borderRadius: BorderRadius.circular(32),
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
         decoration: BoxDecoration(
@@ -181,8 +175,6 @@ class StudentPortalShell extends StatelessWidget {
                 ),
               ],
             ),
-            const SizedBox(width: 8),
-            const Icon(Icons.keyboard_arrow_down, color: AppColors.textSecondary, size: 20),
           ],
         ),
       ),
@@ -257,46 +249,32 @@ class _StudentSidebar extends StatelessWidget {
                     onTap: () => onItemSelected(0),
                   ),
                   _SidebarItem(
-                    icon: Icons.person_outline,
-                    label: 'My Profile',
+                    icon: Icons.trending_up_outlined,
+                    label: 'Academic Progress',
                     isExpanded: isExpanded,
                     isActive: selectedIndex == 1,
                     onTap: () => onItemSelected(1),
                   ),
                   _SidebarItem(
-                    icon: Icons.trending_up_outlined,
-                    label: 'Academic Progress',
+                    icon: Icons.school_outlined,
+                    label: 'My Mentor',
                     isExpanded: isExpanded,
                     isActive: selectedIndex == 2,
                     onTap: () => onItemSelected(2),
                   ),
                   _SidebarItem(
-                    icon: Icons.school_outlined,
-                    label: 'My Mentor',
+                    icon: Icons.event_outlined,
+                    label: 'My Meetings',
                     isExpanded: isExpanded,
                     isActive: selectedIndex == 3,
                     onTap: () => onItemSelected(3),
                   ),
                   _SidebarItem(
-                    icon: Icons.event_outlined,
-                    label: 'My Meetings',
-                    isExpanded: isExpanded,
-                    isActive: selectedIndex == 4,
-                    onTap: () => onItemSelected(4),
-                  ),
-                  _SidebarItem(
                     icon: Icons.question_answer_outlined,
                     label: 'Counselling',
                     isExpanded: isExpanded,
-                    isActive: selectedIndex == 5,
-                    onTap: () => onItemSelected(5),
-                  ),
-                  _SidebarItem(
-                    icon: Icons.notifications_none_outlined,
-                    label: 'Notifications',
-                    isExpanded: isExpanded,
-                    isActive: selectedIndex == 6,
-                    onTap: () => onItemSelected(6),
+                    isActive: selectedIndex == 4,
+                    onTap: () => onItemSelected(4),
                   ),
                 ],
               ),
@@ -320,6 +298,9 @@ class _StudentSidebar extends StatelessWidget {
             isExpanded: isExpanded,
             isActive: false,
             onTap: () {
+              AppSession().clear();
+              RbacService().clear();
+              AuthService().signOut();
               Navigator.of(context).pushReplacementNamed('/');
             },
           ),
@@ -351,7 +332,7 @@ class _SidebarItem extends StatelessWidget {
       onTap: onTap ?? () {},
       child: Container(
         height: 56,
-        padding: const EdgeInsets.symmetric(horizontal: 20),
+        padding: EdgeInsets.symmetric(horizontal: isExpanded ? 20 : 0),
         margin: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
         decoration: BoxDecoration(
           color: isActive ? AppColors.accent.withValues(alpha: 0.15) : Colors.transparent,

@@ -5,111 +5,111 @@ import '../../core/widgets/geometric_background.dart';
 import '../dashboard/shared/summary_stat_card.dart';
 import 'models/guardian_models.dart';
 
+/// Read-only view of a student for their guardian.
 class GuardianGuestProfilePage extends StatefulWidget {
   final GuardianStudentProfile profile;
 
-  const GuardianGuestProfilePage({
-    super.key,
-    required this.profile,
-  });
+  const GuardianGuestProfilePage({super.key, required this.profile});
 
   @override
   State<GuardianGuestProfilePage> createState() => _GuardianGuestProfilePageState();
 }
 
 class _GuardianGuestProfilePageState extends State<GuardianGuestProfilePage> {
-  int _activeTab = 0; // 0: Overview, 1: Academic, 2: Mentor, 3: History
+  int _activeTab = 0; // 0: Overview, 1: Grades, 2: Mentor, 3: Meetings
+
+  static const _months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  static String _date(DateTime d) => '${d.day} ${_months[d.month - 1]} ${d.year}';
+
+  BoxDecoration get _card => BoxDecoration(
+        color: AppColors.inputBackground,
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: AppColors.containerBorder),
+      );
 
   @override
   Widget build(BuildContext context) {
+    final profile = widget.profile;
     return Scaffold(
       body: GeometricBackground(
         child: SafeArea(
           child: Column(
             children: [
-              // Top Header Bar
+              // Top bar
               Container(
-                padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 16),
+                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
                 decoration: const BoxDecoration(
                   color: AppColors.inputBackground,
                   border: Border(bottom: BorderSide(color: AppColors.border)),
                 ),
                 child: Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
-                    Row(
-                      children: [
-                        Container(
-                          width: 36,
-                          height: 36,
-                          decoration: BoxDecoration(
-                            color: AppColors.accent,
-                            borderRadius: BorderRadius.circular(10),
-                          ),
-                          child: const Icon(Icons.school, color: AppColors.textPrimary, size: 20),
-                        ),
-                        const SizedBox(width: 12),
-                        const Text(
-                          'Student Performance Portal',
-                          style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700, color: AppColors.textPrimary),
-                        ),
-                      ],
+                    Container(
+                      width: 36,
+                      height: 36,
+                      decoration: BoxDecoration(color: AppColors.accent, borderRadius: BorderRadius.circular(10)),
+                      child: const Icon(Icons.school, color: AppColors.textPrimary, size: 20),
                     ),
-                    Row(
-                      children: [
-                        OutlinedButton.icon(
-                          onPressed: () => Navigator.pop(context),
-                          style: OutlinedButton.styleFrom(
-                            foregroundColor: AppColors.textPrimary,
-                            side: const BorderSide(color: AppColors.border),
-                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-                            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-                          ),
-                          icon: const Icon(Icons.search, size: 16),
-                          label: const Text('New Search', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
-                        ),
-                        const SizedBox(width: 12),
-                        TextButton.icon(
-                          onPressed: () {
-                            Navigator.of(context).pushNamedAndRemoveUntil('/', (route) => false);
-                          },
-                          icon: const Icon(Icons.logout, size: 16),
-                          label: const Text('Return to Login', style: TextStyle(fontSize: 12)),
-                        ),
-                      ],
+                    const SizedBox(width: 12),
+                    const Expanded(
+                      child: Text(
+                        'Guardian Portal',
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700, color: AppColors.textPrimary),
+                      ),
+                    ),
+                    OutlinedButton.icon(
+                      onPressed: () => Navigator.pop(context),
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: AppColors.textPrimary,
+                        side: const BorderSide(color: AppColors.border),
+                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                      ),
+                      icon: const Icon(Icons.search, size: 16),
+                      label: const Text('New Search', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
+                    ),
+                    const SizedBox(width: 8),
+                    IconButton(
+                      tooltip: 'Return to Login',
+                      onPressed: () => Navigator.of(context).pushNamedAndRemoveUntil('/', (route) => false),
+                      icon: const Icon(Icons.logout, size: 18),
                     ),
                   ],
                 ),
               ),
 
-              // Main Body Content
               Expanded(
                 child: SingleChildScrollView(
-                  padding: const EdgeInsets.all(24.0),
+                  padding: const EdgeInsets.all(16.0),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      // Student Profile Banner
-                      _buildProfileHeader(widget.profile),
-                      const SizedBox(height: 24),
-
-                      // Navigation Tab Selector
-                      Row(
+                      _buildProfileHeader(profile),
+                      const SizedBox(height: 20),
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 8,
                         children: [
                           _buildTabButton(0, 'Overview', Icons.dashboard_outlined),
-                          const SizedBox(width: 8),
-                          _buildTabButton(1, 'Academic Performance', Icons.trending_up_outlined),
-                          const SizedBox(width: 8),
-                          _buildTabButton(2, 'Assigned Mentor', Icons.school_outlined),
-                          const SizedBox(width: 8),
-                          _buildTabButton(3, 'Mentoring History', Icons.history),
+                          _buildTabButton(1, 'Course Grades', Icons.grade_outlined),
+                          _buildTabButton(2, 'Mentor', Icons.school_outlined),
+                          _buildTabButton(3, 'Mentoring Meetings', Icons.history),
                         ],
                       ),
+                      const SizedBox(height: 20),
+                      switch (_activeTab) {
+                        0 => _buildOverviewTab(profile),
+                        1 => _buildGradesTab(profile),
+                        2 => _buildMentorTab(profile),
+                        _ => _buildMeetingsTab(profile),
+                      },
                       const SizedBox(height: 24),
-
-                      // Active Tab View
-                      _buildActiveTabView(widget.profile),
-                      const SizedBox(height: 48),
+                      const Text(
+                        'This is a read-only view. For questions, contact the mentor or the department.',
+                        style: TextStyle(fontSize: 12, color: AppColors.textSecondary),
+                      ),
+                      const SizedBox(height: 24),
                     ],
                   ),
                 ),
@@ -133,6 +133,7 @@ class _GuardianGuestProfilePageState extends State<GuardianGuestProfilePage> {
         ],
       ),
       selected: isSelected,
+      showCheckmark: false,
       onSelected: (_) => setState(() => _activeTab = index),
       selectedColor: AppColors.accent,
       backgroundColor: AppColors.inputBackground,
@@ -145,41 +146,45 @@ class _GuardianGuestProfilePageState extends State<GuardianGuestProfilePage> {
   }
 
   Widget _buildProfileHeader(GuardianStudentProfile profile) {
+    final active = profile.academicStatus == 'Active';
     return Container(
-      padding: const EdgeInsets.all(24),
-      decoration: BoxDecoration(
-        color: AppColors.inputBackground,
-        borderRadius: BorderRadius.circular(20),
-        border: Border.all(color: AppColors.containerBorder),
-      ),
+      padding: const EdgeInsets.all(20),
+      decoration: _card,
       child: Row(
         children: [
           CircleAvatar(
-            radius: 32,
+            radius: 30,
             backgroundColor: AppColors.accent,
             child: Text(
-              profile.fullName[0],
-              style: const TextStyle(fontSize: 24, fontWeight: FontWeight.w700, color: AppColors.textPrimary),
+              profile.fullName.isEmpty ? '?' : profile.fullName[0].toUpperCase(),
+              style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w700, color: AppColors.textPrimary),
             ),
           ),
-          const SizedBox(width: 20),
+          const SizedBox(width: 16),
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(profile.fullName, style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w700, color: AppColors.textPrimary)),
                 const SizedBox(height: 4),
-                Text('${profile.studentId} • ${profile.program} • ${profile.semester}', style: const TextStyle(fontSize: 13, color: AppColors.textSecondary)),
+                Text(
+                  '${profile.studentId} • ${profile.universityName}',
+                  style: const TextStyle(fontSize: 13, color: AppColors.textSecondary),
+                ),
                 const SizedBox(height: 8),
                 Container(
                   padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
                   decoration: BoxDecoration(
-                    color: Colors.green.shade50,
+                    color: active ? Colors.green.shade50 : Colors.amber.shade50,
                     borderRadius: BorderRadius.circular(8),
                   ),
                   child: Text(
-                    'Academic Status: ${profile.academicStatus}',
-                    style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: Colors.green.shade900),
+                    'Status: ${profile.academicStatus}',
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
+                      color: active ? Colors.green.shade900 : Colors.amber.shade900,
+                    ),
                   ),
                 ),
               ],
@@ -190,246 +195,185 @@ class _GuardianGuestProfilePageState extends State<GuardianGuestProfilePage> {
     );
   }
 
-  Widget _buildActiveTabView(GuardianStudentProfile profile) {
-    switch (_activeTab) {
-      case 0:
-        return _buildOverviewTab(profile);
-      case 1:
-        return _buildAcademicTab(profile);
-      case 2:
-        return _buildMentorTab(profile);
-      case 3:
-        return _buildHistoryTab(profile);
-      default:
-        return const SizedBox.shrink();
-    }
-  }
+  Widget _emptyCard(String message) => Container(
+        width: double.infinity,
+        padding: const EdgeInsets.all(24),
+        decoration: _card,
+        child: Text(message, style: const TextStyle(fontSize: 14, color: AppColors.textSecondary)),
+      );
 
-  // --- Tab 1: Overview ---
+  // --- Overview ---
   Widget _buildOverviewTab(GuardianStudentProfile profile) {
+    final avg = profile.averagePoint;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         LayoutBuilder(
           builder: (context, constraints) {
-            int crossAxisCount = constraints.maxWidth >= 1024 ? 4 : (constraints.maxWidth >= 600 ? 2 : 1);
+            final columns = constraints.maxWidth >= 1024 ? 4 : (constraints.maxWidth >= 600 ? 2 : 1);
             return GridView.count(
-              crossAxisCount: crossAxisCount,
+              crossAxisCount: columns,
               shrinkWrap: true,
               physics: const NeverScrollableScrollPhysics(),
               crossAxisSpacing: 16.0,
               mainAxisSpacing: 16.0,
-              childAspectRatio: 1.8,
+              childAspectRatio: columns == 1 ? 3.2 : 1.8,
               children: [
-                SummaryStatCard(title: 'Cumulative GPA (CGPA)', value: profile.cgpa, icon: Icons.school_outlined),
-                SummaryStatCard(title: 'Previous GPA', value: profile.previousGpa, icon: Icons.trending_up_outlined),
-                SummaryStatCard(title: 'Assigned Mentor', value: profile.mentorName, icon: Icons.person_outline),
-                const SummaryStatCard(title: 'Mentoring Meetings', value: '2 Recorded', icon: Icons.event_available_outlined),
+                SummaryStatCard(
+                  title: 'Average Grade Point',
+                  value: avg == null ? 'No grades yet' : avg.toStringAsFixed(2),
+                  icon: Icons.school_outlined,
+                ),
+                SummaryStatCard(title: 'Graded Courses', value: '${profile.grades.length}', icon: Icons.grade_outlined),
+                SummaryStatCard(title: 'Mentor', value: profile.mentor?.name ?? 'Not assigned', icon: Icons.person_outline),
+                SummaryStatCard(title: 'Mentoring Meetings', value: '${profile.meetings.length} completed', icon: Icons.event_available_outlined),
               ],
             );
           },
         ),
-        const SizedBox(height: 32),
-
-        const Text('Recent Progress Updates', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w600, color: AppColors.textPrimary)),
-        const SizedBox(height: 16),
+        const SizedBox(height: 24),
+        const Text('Academic Details', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w600, color: AppColors.textPrimary)),
+        const SizedBox(height: 12),
         Container(
-          padding: const EdgeInsets.all(24),
-          decoration: BoxDecoration(
-            color: AppColors.inputBackground,
-            borderRadius: BorderRadius.circular(20),
-            border: Border.all(color: AppColors.containerBorder),
-          ),
-          child: ListView.separated(
-            shrinkWrap: true,
-            physics: const NeverScrollableScrollPhysics(),
-            itemCount: profile.recentUpdates.length,
-            separatorBuilder: (context, index) => const Divider(height: 20),
-            itemBuilder: (context, index) {
-              return Row(
-                children: [
-                  const Icon(Icons.check_circle_outline, color: Colors.green, size: 20),
-                  const SizedBox(width: 14),
-                  Expanded(
-                    child: Text(profile.recentUpdates[index], style: const TextStyle(fontSize: 14, color: AppColors.textPrimary)),
-                  ),
-                ],
-              );
-            },
+          padding: const EdgeInsets.all(20),
+          decoration: _card,
+          child: Column(
+            children: [
+              _buildInfoRow('Department', profile.department),
+              _buildInfoRow('Program', profile.program),
+              _buildInfoRow('Current Semester', profile.semester),
+              _buildInfoRow('Batch', profile.batch),
+              _buildInfoRow('Session', profile.session),
+            ],
           ),
         ),
       ],
     );
   }
 
-  // --- Tab 2: Academic Performance ---
-  Widget _buildAcademicTab(GuardianStudentProfile profile) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        const Text('Semester GPA History', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w600, color: AppColors.textPrimary)),
-        const SizedBox(height: 16),
-        Container(
-          padding: const EdgeInsets.all(24),
-          decoration: BoxDecoration(
-            color: AppColors.inputBackground,
-            borderRadius: BorderRadius.circular(20),
-            border: Border.all(color: AppColors.containerBorder),
-          ),
-          child: ListView.separated(
-            shrinkWrap: true,
-            physics: const NeverScrollableScrollPhysics(),
-            itemCount: profile.semesterHistory.length,
-            separatorBuilder: (context, index) => const Divider(height: 20),
-            itemBuilder: (context, index) {
-              final sem = profile.semesterHistory[index];
-              return Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  Text(sem.semester, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 15)),
-                  Text('GPA: ${sem.gpa} (${sem.creditsCompleted} Credits)', style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 14)),
-                ],
-              );
-            },
-          ),
-        ),
-        const SizedBox(height: 32),
-
-        const Text('Current Semester Course Grades', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w600, color: AppColors.textPrimary)),
-        const SizedBox(height: 16),
-        ListView.separated(
-          shrinkWrap: true,
-          physics: const NeverScrollableScrollPhysics(),
-          itemCount: profile.currentCourses.length,
-          separatorBuilder: (context, index) => const SizedBox(height: 12),
-          itemBuilder: (context, index) {
-            final course = profile.currentCourses[index];
-            return Container(
-              padding: const EdgeInsets.all(20),
-              decoration: BoxDecoration(
-                color: AppColors.inputBackground,
-                borderRadius: BorderRadius.circular(16),
-                border: Border.all(color: AppColors.containerBorder),
-              ),
-              child: Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text('${course.courseCode} — ${course.courseName}', style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14)),
-                        Text('${course.credits} Credits', style: const TextStyle(fontSize: 12, color: AppColors.textSecondary)),
-                      ],
+  // --- Course grades ---
+  Widget _buildGradesTab(GuardianStudentProfile profile) {
+    if (profile.grades.isEmpty) return _emptyCard('No course grades have been published yet.');
+    return ListView.separated(
+      shrinkWrap: true,
+      physics: const NeverScrollableScrollPhysics(),
+      itemCount: profile.grades.length,
+      separatorBuilder: (context, index) => const SizedBox(height: 12),
+      itemBuilder: (context, index) {
+        final g = profile.grades[index];
+        return Container(
+          padding: const EdgeInsets.all(18),
+          decoration: _card.copyWith(borderRadius: BorderRadius.circular(16)),
+          child: Row(
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      '${g.courseCode.isEmpty ? '' : '${g.courseCode} — '}${g.courseName}',
+                      style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14),
                     ),
-                  ),
-                  Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
-                    decoration: BoxDecoration(
-                      color: AppColors.accent.withValues(alpha: 0.2),
-                      borderRadius: BorderRadius.circular(8),
+                    const SizedBox(height: 2),
+                    Text(
+                      'Section ${g.sectionName}${g.session.isEmpty ? '' : ' • ${g.session}'}',
+                      style: const TextStyle(fontSize: 12, color: AppColors.textSecondary),
                     ),
-                    child: Text('Grade: ${course.grade}', style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13, color: AppColors.textPrimary)),
-                  ),
-                ],
+                  ],
+                ),
               ),
-            );
-          },
-        ),
-      ],
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                decoration: BoxDecoration(
+                  color: AppColors.accent.withValues(alpha: 0.2),
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                child: Text(
+                  '${g.letter} (${g.point.toStringAsFixed(2)})',
+                  style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13, color: AppColors.textPrimary),
+                ),
+              ),
+            ],
+          ),
+        );
+      },
     );
   }
 
-  // --- Tab 3: Mentor Information ---
+  // --- Mentor ---
   Widget _buildMentorTab(GuardianStudentProfile profile) {
+    final mentor = profile.mentor;
+    if (mentor == null) return _emptyCard('A mentor has not been assigned to this student yet.');
     return Container(
-      padding: const EdgeInsets.all(28),
-      decoration: BoxDecoration(
-        color: AppColors.inputBackground,
-        borderRadius: BorderRadius.circular(20),
-        border: Border.all(color: AppColors.containerBorder),
-      ),
+      padding: const EdgeInsets.all(24),
+      decoration: _card,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Row(
             children: [
               CircleAvatar(
-                radius: 32,
+                radius: 30,
                 backgroundColor: AppColors.accent,
-                child: Text(profile.mentorName[0], style: const TextStyle(fontSize: 24, fontWeight: FontWeight.w700, color: AppColors.textPrimary)),
+                child: Text(
+                  mentor.name.isEmpty ? '?' : mentor.name[0].toUpperCase(),
+                  style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w700, color: AppColors.textPrimary),
+                ),
               ),
-              const SizedBox(width: 20),
+              const SizedBox(width: 16),
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text(profile.mentorName, style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w700, color: AppColors.textPrimary)),
+                    Text(mentor.name, style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w700, color: AppColors.textPrimary)),
                     const SizedBox(height: 4),
-                    Text('${profile.mentorDesignation} • ${profile.mentorDepartment}', style: const TextStyle(fontSize: 13, color: AppColors.textSecondary)),
+                    Text('${mentor.designation} • ${mentor.department}', style: const TextStyle(fontSize: 13, color: AppColors.textSecondary)),
                   ],
                 ),
               ),
             ],
           ),
-          const SizedBox(height: 24),
-          const Divider(height: 1),
           const SizedBox(height: 20),
-          _buildInfoRow('Official Contact Email', profile.mentorEmail),
-          _buildInfoRow('Mentoring Status', 'Active & Available'),
+          const Divider(height: 1),
+          const SizedBox(height: 16),
+          _buildInfoRow('Contact Email', mentor.email),
         ],
       ),
     );
   }
 
-  // --- Tab 4: Mentoring History ---
-  Widget _buildHistoryTab(GuardianStudentProfile profile) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        const Text('Guardian-Visible Mentoring Records', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w600, color: AppColors.textPrimary)),
-        const SizedBox(height: 16),
-        ListView.separated(
-          shrinkWrap: true,
-          physics: const NeverScrollableScrollPhysics(),
-          itemCount: profile.mentoringHistory.length,
-          separatorBuilder: (context, index) => const SizedBox(height: 16),
-          itemBuilder: (context, index) {
-            final record = profile.mentoringHistory[index];
-            return Container(
-              padding: const EdgeInsets.all(20),
-              decoration: BoxDecoration(
-                color: AppColors.inputBackground,
-                borderRadius: BorderRadius.circular(20),
-                border: Border.all(color: AppColors.containerBorder),
-              ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      Text(record.title, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 16)),
-                      Text(record.meetingDate, style: const TextStyle(fontSize: 12, color: AppColors.textSecondary)),
-                    ],
-                  ),
-                  const SizedBox(height: 8),
-                  Text('Summary: ${record.summary}', style: const TextStyle(fontSize: 13, color: AppColors.textSecondary, height: 1.3)),
-                  const SizedBox(height: 12),
-                  Container(
-                    padding: const EdgeInsets.all(12),
-                    decoration: BoxDecoration(
-                      color: AppColors.background,
-                      borderRadius: BorderRadius.circular(10),
-                    ),
-                    child: Text('Agreed Actions: ${record.agreedActions}', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w500)),
-                  ),
-                ],
-              ),
-            );
-          },
-        ),
-      ],
+  // --- Mentoring meetings ---
+  Widget _buildMeetingsTab(GuardianStudentProfile profile) {
+    if (profile.meetings.isEmpty) return _emptyCard('No mentoring meetings have been completed yet.');
+    return ListView.separated(
+      shrinkWrap: true,
+      physics: const NeverScrollableScrollPhysics(),
+      itemCount: profile.meetings.length,
+      separatorBuilder: (context, index) => const SizedBox(height: 12),
+      itemBuilder: (context, index) {
+        final m = profile.meetings[index];
+        return Container(
+          padding: const EdgeInsets.all(18),
+          decoration: _card,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(m.title, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 15)),
+              const SizedBox(height: 4),
+              Text('${_date(m.dateTime)} • ${m.mode}', style: const TextStyle(fontSize: 12, color: AppColors.textSecondary)),
+              if (m.agreedActions.trim().isNotEmpty) ...[
+                const SizedBox(height: 12),
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(color: AppColors.background, borderRadius: BorderRadius.circular(10)),
+                  child: Text('Agreed actions: ${m.agreedActions}', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w500)),
+                ),
+              ],
+            ],
+          ),
+        );
+      },
     );
   }
 
@@ -437,8 +381,9 @@ class _GuardianGuestProfilePageState extends State<GuardianGuestProfilePage> {
     return Padding(
       padding: const EdgeInsets.only(bottom: 12),
       child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          SizedBox(width: 180, child: Text(label, style: const TextStyle(fontSize: 13, color: AppColors.textSecondary))),
+          SizedBox(width: 140, child: Text(label, style: const TextStyle(fontSize: 13, color: AppColors.textSecondary))),
           Expanded(child: Text(value, style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: AppColors.textPrimary))),
         ],
       ),

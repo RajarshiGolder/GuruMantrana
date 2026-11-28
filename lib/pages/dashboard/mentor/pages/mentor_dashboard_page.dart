@@ -1,14 +1,16 @@
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart';
 import '../../../../core/constants/app_colors.dart';
+import '../../../../core/models/attention.dart';
 import '../../shared/summary_stat_card.dart';
-import '../data/mentor_demo_data.dart';
+import '../../../../core/services/university_admin_service.dart';
+import '../../../../core/session/app_session.dart';
+import '../../../../core/models/mentoring_models.dart';
+import '../../../../core/services/mentoring_service.dart';
+import '../../shared/mentoring_widgets.dart';
 import '../models/student_model.dart';
-import '../models/meeting_model.dart';
-import '../models/counselling_model.dart';
 import '../widgets/schedule_meeting_dialog.dart';
 import '../widgets/student_detail_dialog.dart';
-import '../widgets/counselling_detail_dialog.dart';
 
 class MentorDashboardPage extends StatelessWidget {
   final ValueChanged<int> onNavigate;
@@ -18,28 +20,53 @@ class MentorDashboardPage extends StatelessWidget {
     required this.onNavigate,
   });
 
+  /// The teacher's mentees as student models (empty for demo logins).
+  Stream<List<StudentModel>> _mentees() {
+    if (AppSession().userId == null) return Stream.value(const <StudentModel>[]);
+    return UniversityAdminService().streamMyMentees().map((snap) => snap.docs
+        .map((d) => StudentModel.fromFirestore(d.data() as Map<String, dynamic>, d.id))
+        .toList());
+  }
+
   @override
   Widget build(BuildContext context) {
-    final upcoming = MentorDemoData.meetings.where((m) => m.status == 'Upcoming').toList();
-    final pendingRequests = MentorDemoData.counsellingRequests.where((r) => r.status == 'Pending').toList();
-    final attentionStudents = MentorDemoData.students.where((s) => s.performanceCategory == 'Requires Attention').toList();
+    return StreamBuilder<List<StudentModel>>(
+      stream: _mentees(),
+      builder: (context, snapshot) {
+        if (snapshot.hasError) {
+          return Text('Error loading mentees: ${snapshot.error}', style: const TextStyle(color: Colors.red));
+        }
+        if (!snapshot.hasData) {
+          return const Center(child: CircularProgressIndicator());
+        }
+        final mentees = snapshot.data!;
+        return LiveList<MentoringMeeting>(
+          stream: MentoringService().streamMeetings(asMentor: true),
+          builder: (context, meetings) => LiveList<CounsellingRequest>(
+            stream: MentoringService().streamRequests(asMentor: true),
+            builder: (context, requests) => _buildDashboard(context, mentees, meetings, requests),
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _buildDashboard(
+    BuildContext context,
+    List<StudentModel> mentees,
+    List<MentoringMeeting> meetings,
+    List<CounsellingRequest> requests,
+  ) {
+    final upcoming = meetings.where((m) => m.isUpcoming).toList()..sort((a, b) => a.dateTime.compareTo(b.dateTime));
+    final pendingRequests = requests.where((r) => r.isPending).toList();
+    // Serious first, then warning (automatic flags from marks, or set by staff).
+    final attentionStudents = mentees.where((s) => s.attentionLevel != AttentionLevel.none).toList()
+      ..sort((a, b) => AttentionLevel.rank(b.attentionLevel).compareTo(AttentionLevel.rank(a.attentionLevel)));
 
     return SingleChildScrollView(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          // 1. Welcome Section
-          Text(
-            'Welcome back, Mentor.',
-            style: Theme.of(context).textTheme.headlineMedium,
-          ),
-          const SizedBox(height: 8),
-          Text(
-            "Here's an overview of your assigned students and mentoring activities.",
-            style: Theme.of(context).textTheme.bodyMedium,
-          ),
-          const SizedBox(height: 32),
-
           // 2. Summary Statistics
           LayoutBuilder(
             builder: (context, constraints) {
@@ -52,7 +79,7 @@ class MentorDashboardPage extends StatelessWidget {
                 mainAxisSpacing: 16.0,
                 childAspectRatio: 1.8,
                 children: [
-                  SummaryStatCard(title: 'Assigned Students', value: '${MentorDemoData.students.length}', icon: Icons.school_outlined),
+                  SummaryStatCard(title: 'My Mentees', value: '${mentees.length}', icon: Icons.school_outlined),
                   SummaryStatCard(title: 'Upcoming Meetings', value: '${upcoming.length}', icon: Icons.calendar_today_outlined),
                   SummaryStatCard(title: 'Pending Counselling', value: '${pendingRequests.length}', icon: Icons.question_answer_outlined),
                   SummaryStatCard(title: 'Attention Required', value: '${attentionStudents.length}', icon: Icons.warning_amber_rounded),
@@ -155,7 +182,7 @@ class MentorDashboardPage extends StatelessWidget {
   }
 
   // --- Upcoming Meetings Widget ---
-  Widget _buildUpcomingMeetingsCard(BuildContext context, List<MeetingModel> upcoming) {
+  Widget _buildUpcomingMeetingsCard(BuildContext context, List<MentoringMeeting> upcoming) {
     return Container(
       padding: const EdgeInsets.all(24),
       decoration: BoxDecoration(
@@ -208,12 +235,12 @@ class MentorDashboardPage extends StatelessWidget {
                           Text(mtg.title, style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 14)),
                           const SizedBox(height: 2),
                           Text('${mtg.studentName} • ${mtg.mode}', style: const TextStyle(fontSize: 12, color: AppColors.textSecondary)),
-                          Text(mtg.locationOrLink, style: const TextStyle(fontSize: 12, color: AppColors.textSecondary)),
+                          if (mtg.location.isNotEmpty) Text(mtg.location, style: const TextStyle(fontSize: 12, color: AppColors.textSecondary)),
                         ],
                       ),
                     ),
                     Text(
-                      '${mtg.dateTime.hour}:${mtg.dateTime.minute == 0 ? '00' : mtg.dateTime.minute}',
+                      formatDateTime(mtg.dateTime),
                       style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 14),
                     ),
                   ],
@@ -226,7 +253,7 @@ class MentorDashboardPage extends StatelessWidget {
   }
 
   // --- Pending Requests Widget ---
-  Widget _buildPendingRequestsCard(BuildContext context, List<CounsellingRequestModel> requests) {
+  Widget _buildPendingRequestsCard(BuildContext context, List<CounsellingRequest> requests) {
     return Container(
       padding: const EdgeInsets.all(24),
       decoration: BoxDecoration(
@@ -274,7 +301,7 @@ class MentorDashboardPage extends StatelessWidget {
                     ),
                     OutlinedButton(
                       onPressed: () {
-                        showDialog(context: context, builder: (_) => CounsellingDetailDialog(request: req));
+                        onNavigate(3);
                       },
                       style: OutlinedButton.styleFrom(
                         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
@@ -305,15 +332,17 @@ class MentorDashboardPage extends StatelessWidget {
         children: [
           const Text('Student Insights (Attention Needed)', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w600, color: AppColors.textPrimary)),
           const SizedBox(height: 6),
-          const Text('Students flagged based on academic performance and follow-up records.', style: TextStyle(fontSize: 12, color: AppColors.textSecondary)),
+          const Text('Red: below 40% in an assessment (serious, counselling). Yellow: below 60% (warning zone).', style: TextStyle(fontSize: 12, color: AppColors.textSecondary)),
           const SizedBox(height: 16),
           if (students.isEmpty)
             const Padding(
               padding: EdgeInsets.symmetric(vertical: 16),
-              child: Text('All assigned students are performing well.', style: TextStyle(color: AppColors.textSecondary)),
+              child: Text('None of your mentees need attention right now.', style: TextStyle(color: AppColors.textSecondary)),
             )
           else
-            ListView.separated(
+            Material(
+              type: MaterialType.transparency,
+              child: ListView.separated(
               shrinkWrap: true,
               physics: const NeverScrollableScrollPhysics(),
               itemCount: students.length,
@@ -322,11 +351,18 @@ class MentorDashboardPage extends StatelessWidget {
                 final st = students[index];
                 return ListTile(
                   contentPadding: EdgeInsets.zero,
-                  leading: const CircleAvatar(
-                    backgroundColor: Colors.amber,
-                    child: Icon(Icons.warning_amber_rounded, color: Colors.white, size: 20),
+                  leading: CircleAvatar(
+                    backgroundColor: AttentionLevel.color(st.attentionLevel),
+                    child: Icon(
+                      st.attentionLevel == AttentionLevel.serious ? Icons.priority_high_rounded : Icons.warning_amber_rounded,
+                      color: Colors.white,
+                      size: 20,
+                    ),
                   ),
-                  title: Text(st.fullName, style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 14)),
+                  title: Text(
+                    '${st.fullName} — ${AttentionLevel.label(st.attentionLevel)}',
+                    style: TextStyle(fontWeight: FontWeight.w600, fontSize: 14, color: AttentionLevel.color(st.attentionLevel)),
+                  ),
                   subtitle: Text(st.attentionReason ?? 'Requires review.', style: const TextStyle(fontSize: 12)),
                   trailing: TextButton(
                     onPressed: () {
@@ -336,6 +372,7 @@ class MentorDashboardPage extends StatelessWidget {
                   ),
                 );
               },
+            ),
             ),
         ],
       ),

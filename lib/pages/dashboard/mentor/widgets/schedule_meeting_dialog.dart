@@ -1,298 +1,232 @@
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart';
+import 'package:cloud_firestore/cloud_firestore.dart';
 import '../../../../core/constants/app_colors.dart';
-import '../data/mentor_demo_data.dart';
+import '../../../../core/models/mentoring_models.dart';
+import '../../../../core/services/mentoring_service.dart';
+import '../../../../core/services/university_admin_service.dart';
+import '../../shared/mentoring_widgets.dart';
 
+/// A mentor schedules a meeting with one of their mentees. When opened from
+/// a counselling [request], the student is fixed and the request is accepted.
 class ScheduleMeetingDialog extends StatefulWidget {
-  const ScheduleMeetingDialog({super.key});
+  final CounsellingRequest? request;
+
+  const ScheduleMeetingDialog({super.key, this.request});
 
   @override
   State<ScheduleMeetingDialog> createState() => _ScheduleMeetingDialogState();
 }
 
 class _ScheduleMeetingDialogState extends State<ScheduleMeetingDialog> {
-  final _formKey = GlobalKey<FormState>();
-  
-  String? _selectedStudentId;
-  final _titleController = TextEditingController();
-  final _agendaController = TextEditingController();
-  final _locationController = TextEditingController();
-  
-  DateTime _selectedDate = DateTime.now().add(const Duration(days: 1));
-  TimeOfDay _selectedTime = const TimeOfDay(hour: 10, minute: 0);
-  String _meetingMode = 'Face-to-Face';
+  static const _modes = ['Face-to-Face', 'Online', 'Phone'];
+  static const _durations = [15, 30, 45, 60, 90];
+
+  final _title = TextEditingController();
+  final _location = TextEditingController();
+  final _agenda = TextEditingController();
+  final _menteesStream = UniversityAdminService().streamMyMentees();
+  String? _studentDocId;
+  DateTime? _date;
+  TimeOfDay? _time;
+  String _mode = _modes.first;
+  int _duration = 30;
+  bool _busy = false;
 
   @override
-  void dispose() {
-    _titleController.dispose();
-    _agendaController.dispose();
-    _locationController.dispose();
-    super.dispose();
-  }
-
-  void _submit() {
-    if (_formKey.currentState?.validate() ?? false) {
-      if (_selectedStudentId == null) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Please select a student')),
-        );
-        return;
-      }
-      
-      Navigator.pop(context);
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Meeting scheduled successfully!'),
-          behavior: SnackBarBehavior.floating,
-        ),
-      );
+  void initState() {
+    super.initState();
+    final r = widget.request;
+    if (r != null) {
+      _studentDocId = r.studentDocId;
+      _title.text = 'Counselling: ${r.subject}';
+      _agenda.text = r.message;
     }
   }
 
   @override
-  Widget build(BuildContext context) {
-    final Size screenSize = MediaQuery.of(context).size;
-    final double dialogWidth = screenSize.width > 700 ? 560 : screenSize.width * 0.9;
+  void dispose() {
+    _title.dispose();
+    _location.dispose();
+    _agenda.dispose();
+    super.dispose();
+  }
 
-    return Dialog(
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-      elevation: 0,
-      backgroundColor: Colors.transparent,
-      child: Container(
-        width: dialogWidth,
-        padding: const EdgeInsets.all(28),
-        decoration: BoxDecoration(
-          color: AppColors.inputBackground,
-          borderRadius: BorderRadius.circular(20),
-          border: Border.all(color: AppColors.containerBorder),
-        ),
+  Future<void> _pickDate() async {
+    final now = DateTime.now();
+    final picked = await showDatePicker(
+      context: context,
+      initialDate: _date ?? now,
+      firstDate: DateTime(now.year, now.month, now.day),
+      lastDate: now.add(const Duration(days: 365)),
+    );
+    if (picked != null) setState(() => _date = picked);
+  }
+
+  Future<void> _pickTime() async {
+    final picked = await showTimePicker(context: context, initialTime: _time ?? const TimeOfDay(hour: 10, minute: 0));
+    if (picked != null) setState(() => _time = picked);
+  }
+
+  Future<void> _submit() async {
+    if (_studentDocId == null || _date == null || _time == null) {
+      showResult(context, 'Choose a student, a date and a time.', error: true);
+      return;
+    }
+    final when = DateTime(_date!.year, _date!.month, _date!.day, _time!.hour, _time!.minute);
+    if (when.isBefore(DateTime.now())) {
+      showResult(context, 'The meeting time is in the past.', error: true);
+      return;
+    }
+    setState(() => _busy = true);
+    try {
+      await MentoringService().scheduleMeeting(
+        studentDocId: _studentDocId!,
+        title: _title.text,
+        dateTime: when,
+        durationMinutes: _duration,
+        mode: _mode,
+        location: _location.text,
+        agenda: _agenda.text,
+        counsellingRequestId: widget.request?.id,
+      );
+      if (mounted) {
+        Navigator.pop(context, true);
+        showResult(context, 'Meeting scheduled for ${formatDateTime(when)}.');
+      }
+    } catch (e) {
+      if (mounted) {
+        showResult(context, errorText(e), error: true);
+        setState(() => _busy = false);
+      }
+    }
+  }
+
+  Widget _label(String text) => Padding(
+        padding: const EdgeInsets.only(bottom: 8, top: 16),
+        child: Text(text, style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
+      );
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+      title: const Text('Schedule Meeting', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 18)),
+      content: SizedBox(
+        width: 520,
         child: SingleChildScrollView(
-          child: Form(
-            key: _formKey,
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    const Text(
-                      'Schedule Meeting',
-                      style: TextStyle(
-                        fontSize: 20,
-                        fontWeight: FontWeight.w700,
-                        color: AppColors.textPrimary,
-                      ),
-                    ),
-                    IconButton(
-                      onPressed: () => Navigator.pop(context),
-                      icon: const Icon(Icons.close, color: AppColors.textSecondary),
-                      splashRadius: 24,
-                    ),
-                  ],
-                ),
-                const Divider(),
-                const SizedBox(height: 12),
-                
-                // Student Selection
-                const Text('Assigned Student *', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
-                const SizedBox(height: 8),
-                DropdownButtonFormField<String>(
-                  // ignore: deprecated_member_use
-                  value: _selectedStudentId,
-                  decoration: _inputDecoration('Select student'),
-                  items: MentorDemoData.students.map((s) {
-                    return DropdownMenuItem(
-                      value: s.studentId,
-                      child: Text('${s.fullName} (${s.studentId})', style: const TextStyle(fontSize: 14)),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              _label('Mentee *'),
+              if (widget.request != null)
+                Text('${widget.request!.studentName} (${widget.request!.studentId})', style: const TextStyle(fontWeight: FontWeight.w600))
+              else
+                StreamBuilder<QuerySnapshot>(
+                  stream: _menteesStream,
+                  builder: (context, snapshot) {
+                    final docs = snapshot.data?.docs ?? [];
+                    final empty = snapshot.hasData && docs.isEmpty;
+                    return DropdownButtonFormField<String>(
+                      // ignore: deprecated_member_use
+                      value: docs.any((d) => d.id == _studentDocId) ? _studentDocId : null,
+                      isExpanded: true,
+                      decoration: mentoringInput(!snapshot.hasData
+                          ? 'Loading mentees...'
+                          : empty
+                              ? 'You have no mentees assigned yet'
+                              : 'Select a mentee'),
+                      items: docs.map((d) {
+                        final data = d.data() as Map<String, dynamic>;
+                        return DropdownMenuItem(
+                          value: d.id,
+                          child: Text('${data['fullName']} (${data['studentId'] ?? '-'})', overflow: TextOverflow.ellipsis),
+                        );
+                      }).toList(),
+                      onChanged: empty ? null : (v) => setState(() => _studentDocId = v),
                     );
-                  }).toList(),
-                  onChanged: (val) => setState(() => _selectedStudentId = val),
-                  validator: (v) => v == null ? 'Please select a student' : null,
+                  },
                 ),
-                const SizedBox(height: 16),
-                
-                // Meeting Title
-                const Text('Meeting Title *', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
-                const SizedBox(height: 8),
-                TextFormField(
-                  controller: _titleController,
-                  decoration: _inputDecoration('e.g. Academic Progress Review'),
-                  validator: (v) => v == null || v.isEmpty ? 'Required field' : null,
-                ),
-                const SizedBox(height: 16),
-                
-                // Date & Time
-                Row(
-                  children: [
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          const Text('Date *', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
-                          const SizedBox(height: 8),
-                          InkWell(
-                            onTap: () async {
-                              final picked = await showDatePicker(
-                                context: context,
-                                initialDate: _selectedDate,
-                                firstDate: DateTime.now(),
-                                lastDate: DateTime.now().add(const Duration(days: 90)),
-                              );
-                              if (picked != null) setState(() => _selectedDate = picked);
-                            },
-                            child: Container(
-                              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
-                              decoration: BoxDecoration(
-                                border: Border.all(color: AppColors.border),
-                                borderRadius: BorderRadius.circular(12),
-                              ),
-                              child: Row(
-                                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                                children: [
-                                  Text(
-                                    '${_selectedDate.day}/${_selectedDate.month}/${_selectedDate.year}',
-                                    style: const TextStyle(fontSize: 14),
-                                  ),
-                                  const Icon(Icons.calendar_today, size: 16, color: AppColors.textSecondary),
-                                ],
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
+              _label('Title *'),
+              TextField(controller: _title, decoration: mentoringInput('e.g. Mid-semester progress review')),
+              _label('Date & time *'),
+              Row(
+                children: [
+                  Expanded(
+                    child: OutlinedButton.icon(
+                      onPressed: _pickDate,
+                      icon: const Icon(Icons.calendar_today_outlined, size: 16),
+                      label: Text(_date == null ? 'Pick date' : formatDate(_date!)),
+                      style: OutlinedButton.styleFrom(foregroundColor: AppColors.textPrimary, padding: const EdgeInsets.symmetric(vertical: 14)),
                     ),
-                    const SizedBox(width: 16),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          const Text('Time *', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
-                          const SizedBox(height: 8),
-                          InkWell(
-                            onTap: () async {
-                              final picked = await showTimePicker(
-                                context: context,
-                                initialTime: _selectedTime,
-                              );
-                              if (picked != null) setState(() => _selectedTime = picked);
-                            },
-                            child: Container(
-                              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
-                              decoration: BoxDecoration(
-                                border: Border.all(color: AppColors.border),
-                                borderRadius: BorderRadius.circular(12),
-                              ),
-                              child: Row(
-                                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                                children: [
-                                  Text(
-                                    _selectedTime.format(context),
-                                    style: const TextStyle(fontSize: 14),
-                                  ),
-                                  const Icon(Icons.access_time, size: 16, color: AppColors.textSecondary),
-                                ],
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 16),
-                
-                // Mode
-                Row(
-                  children: [
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          const Text('Meeting Mode *', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
-                          const SizedBox(height: 8),
-                          DropdownButtonFormField<String>(
-                            // ignore: deprecated_member_use
-                            value: _meetingMode,
-                            decoration: _inputDecoration('Mode'),
-                            items: ['Face-to-Face', 'Online'].map((m) {
-                              return DropdownMenuItem(value: m, child: Text(m, style: const TextStyle(fontSize: 14)));
-                            }).toList(),
-                            onChanged: (val) {
-                              if (val != null) setState(() => _meetingMode = val);
-                            },
-                          ),
-                        ],
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 16),
-                
-                // Location or Link
-                Text(
-                  _meetingMode == 'Face-to-Face' ? 'Location *' : 'Meeting Link *',
-                  style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
-                ),
-                const SizedBox(height: 8),
-                TextFormField(
-                  controller: _locationController,
-                  decoration: _inputDecoration(
-                    _meetingMode == 'Face-to-Face' ? 'e.g. Block B, Room 304' : 'e.g. https://meet.university.edu/...',
                   ),
-                  validator: (v) => v == null || v.isEmpty ? 'Required field' : null,
-                ),
-                const SizedBox(height: 16),
-                
-                // Agenda
-                const Text('Agenda / Purpose', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
-                const SizedBox(height: 8),
-                TextFormField(
-                  controller: _agendaController,
-                  maxLines: 2,
-                  decoration: _inputDecoration('Brief summary of meeting topics...'),
-                ),
-                const SizedBox(height: 24),
-                
-                // Action Buttons
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.end,
-                  children: [
-                    TextButton(
-                      onPressed: () => Navigator.pop(context),
-                      child: const Text('Cancel', style: TextStyle(color: AppColors.textSecondary)),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: OutlinedButton.icon(
+                      onPressed: _pickTime,
+                      icon: const Icon(Icons.schedule, size: 16),
+                      label: Text(_time == null ? 'Pick time' : _time!.format(context)),
+                      style: OutlinedButton.styleFrom(foregroundColor: AppColors.textPrimary, padding: const EdgeInsets.symmetric(vertical: 14)),
                     ),
-                    const SizedBox(width: 16),
-                    ElevatedButton(
-                      onPressed: _submit,
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor: AppColors.accent,
-                        foregroundColor: AppColors.textPrimary,
-                        elevation: 0,
-                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                        padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 12),
-                      ),
-                      child: const Text('Schedule Meeting', style: TextStyle(fontWeight: FontWeight.w600)),
+                  ),
+                ],
+              ),
+              Row(
+                children: [
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        _label('Mode'),
+                        DropdownButtonFormField<String>(
+                          // ignore: deprecated_member_use
+                          value: _mode,
+                          isExpanded: true,
+                          decoration: mentoringInput('Mode'),
+                          items: _modes.map((m) => DropdownMenuItem(value: m, child: Text(m))).toList(),
+                          onChanged: (v) => setState(() => _mode = v ?? _mode),
+                        ),
+                      ],
                     ),
-                  ],
-                ),
-              ],
-            ),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        _label('Duration'),
+                        DropdownButtonFormField<int>(
+                          // ignore: deprecated_member_use
+                          value: _duration,
+                          isExpanded: true,
+                          decoration: mentoringInput('Duration'),
+                          items: _durations.map((d) => DropdownMenuItem(value: d, child: Text('$d minutes'))).toList(),
+                          onChanged: (v) => setState(() => _duration = v ?? _duration),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+              _label(_mode == 'Online' ? 'Meeting link' : 'Location'),
+              TextField(controller: _location, decoration: mentoringInput(_mode == 'Online' ? 'https://...' : 'e.g. Room 402, Faculty Building')),
+              _label('Agenda'),
+              TextField(controller: _agenda, maxLines: 3, decoration: mentoringInput('What will you discuss? (optional)')),
+            ],
           ),
         ),
       ),
-    );
-  }
-
-  InputDecoration _inputDecoration(String hint) {
-    return InputDecoration(
-      hintText: hint,
-      filled: true,
-      fillColor: AppColors.inputBackground,
-      contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
-      border: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: const BorderSide(color: AppColors.border)),
-      enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: const BorderSide(color: AppColors.border)),
-      focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: const BorderSide(color: AppColors.textPrimary, width: 1.5)),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel', style: TextStyle(color: AppColors.textSecondary))),
+        ElevatedButton(
+          onPressed: _busy ? null : _submit,
+          style: ElevatedButton.styleFrom(backgroundColor: AppColors.accent, foregroundColor: AppColors.textPrimary, elevation: 0),
+          child: _busy
+              ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2, color: AppColors.textPrimary))
+              : const Text('Schedule'),
+        ),
+      ],
     );
   }
 }

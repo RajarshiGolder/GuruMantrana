@@ -1,7 +1,8 @@
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import '../../../../core/constants/app_colors.dart';
-import '../data/student_portal_demo_data.dart';
+import '../data/student_portal_data.dart';
 import '../widgets/request_counselling_dialog.dart';
 
 class MyMentorPage extends StatelessWidget {
@@ -9,7 +10,9 @@ class MyMentorPage extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    const profile = StudentPortalDemoData.profile;
+    final portal = StudentPortalScope.of(context);
+    final profile = portal.profile;
+    final hasMentor = profile.assignedMentorName != 'Unassigned';
 
     return SingleChildScrollView(
       child: Column(
@@ -53,12 +56,16 @@ class MyMentorPage extends StatelessWidget {
                           Container(
                             padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
                             decoration: BoxDecoration(
-                              color: Colors.green.shade50,
+                              color: hasMentor ? Colors.green.shade50 : Colors.amber.shade50,
                               borderRadius: BorderRadius.circular(8),
                             ),
                             child: Text(
-                              'Mentoring Status: Active & Available',
-                              style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: Colors.green.shade900),
+                              hasMentor ? 'Mentoring Status: Assigned' : 'No mentor assigned yet',
+                              style: TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w600,
+                                color: hasMentor ? Colors.green.shade900 : Colors.amber.shade900,
+                              ),
                             ),
                           ),
                         ],
@@ -71,8 +78,8 @@ class MyMentorPage extends StatelessWidget {
                 const SizedBox(height: 20),
 
                 _buildRow('Official Email', profile.assignedMentorEmail),
-                _buildRow('Office Location', profile.assignedMentorOffice),
-                _buildRow('Assigned Date', '15 January 2024'),
+                _buildRow('Department', profile.assignedMentorOffice),
+                _buildRow('Assigned Date', portal.mentorAssignedDate),
                 const SizedBox(height: 20),
 
                 // Contact Actions
@@ -94,11 +101,16 @@ class MyMentorPage extends StatelessWidget {
                     ),
                     const SizedBox(width: 12),
                     OutlinedButton.icon(
-                      onPressed: () {
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          SnackBar(content: Text('Opening mail client for ${profile.assignedMentorEmail}')),
-                        );
-                      },
+                      onPressed: profile.assignedMentorEmail == '—'
+                          ? null
+                          : () async {
+                              await Clipboard.setData(ClipboardData(text: profile.assignedMentorEmail));
+                              if (context.mounted) {
+                                ScaffoldMessenger.of(context).showSnackBar(
+                                  SnackBar(content: Text('Mentor email copied: ${profile.assignedMentorEmail}')),
+                                );
+                              }
+                            },
                       style: OutlinedButton.styleFrom(
                         foregroundColor: AppColors.textPrimary,
                         side: const BorderSide(color: AppColors.border),
@@ -106,7 +118,7 @@ class MyMentorPage extends StatelessWidget {
                         padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
                       ),
                       icon: const Icon(Icons.email_outlined, size: 18),
-                      label: const Text('Email Mentor'),
+                      label: const Text('Copy Mentor Email'),
                     ),
                   ],
                 ),
@@ -125,20 +137,15 @@ class MyMentorPage extends StatelessWidget {
               borderRadius: BorderRadius.circular(20),
               border: Border.all(color: AppColors.containerBorder),
             ),
-            child: const Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
+            child: const Row(
               children: [
-                Row(
-                  children: [
-                    Icon(Icons.notes, size: 20, color: AppColors.textPrimary),
-                    SizedBox(width: 10),
-                    Text('Internship & Academic Advisory', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 15)),
-                  ],
-                ),
-                SizedBox(height: 10),
-                Text(
-                  'Student provided resume draft. Approved for summer industry internship applications. Remember to submit updated resume revisions before the end-of-month career fair deadline.',
-                  style: TextStyle(fontSize: 13, height: 1.4, color: AppColors.textSecondary),
+                Icon(Icons.notes, size: 20, color: AppColors.textSecondary),
+                SizedBox(width: 10),
+                Expanded(
+                  child: Text(
+                    'No mentoring notes yet. Notes from your mentoring meetings will appear here.',
+                    style: TextStyle(fontSize: 13, height: 1.4, color: AppColors.textSecondary),
+                  ),
                 ),
               ],
             ),

@@ -5,65 +5,19 @@ import '../models/user_profile.dart';
 
 class ProfileButton extends StatelessWidget {
   final UserProfile user;
-  final ValueChanged<String>? onRoleChanged;
+  final VoidCallback? onTap;
 
   const ProfileButton({
     super.key,
     required this.user,
-    this.onRoleChanged,
+    this.onTap,
   });
 
   @override
   Widget build(BuildContext context) {
-    return PopupMenuButton<String>(
-      tooltip: 'Switch Workspace Role',
-      onSelected: (role) {
-        if (onRoleChanged != null) {
-          onRoleChanged!(role);
-        }
-      },
-      itemBuilder: (context) => [
-        const PopupMenuItem(
-          value: 'Student Portal',
-          child: Row(
-            children: [
-              Icon(Icons.face_outlined, size: 18),
-              SizedBox(width: 12),
-              Text('Student Portal Preview'),
-            ],
-          ),
-        ),
-        const PopupMenuItem(
-          value: 'Department Coordinator',
-          child: Row(
-            children: [
-              Icon(Icons.business_outlined, size: 18),
-              SizedBox(width: 12),
-              Text('Switch to Coordinator Workspace'),
-            ],
-          ),
-        ),
-        const PopupMenuItem(
-          value: 'Mentor',
-          child: Row(
-            children: [
-              Icon(Icons.school_outlined, size: 18),
-              SizedBox(width: 12),
-              Text('Switch to Mentor Workspace'),
-            ],
-          ),
-        ),
-        const PopupMenuItem(
-          value: 'University Admin',
-          child: Row(
-            children: [
-              Icon(Icons.admin_panel_settings_outlined, size: 18),
-              SizedBox(width: 12),
-              Text('Switch to Admin Workspace'),
-            ],
-          ),
-        ),
-      ],
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(32),
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
         decoration: BoxDecoration(
@@ -111,12 +65,6 @@ class ProfileButton extends StatelessWidget {
                   ),
                 ),
               ],
-            ),
-            const SizedBox(width: 8),
-            const Icon(
-              Icons.keyboard_arrow_down,
-              color: AppColors.textSecondary,
-              size: 20,
             ),
           ],
         ),

@@ -4,13 +4,17 @@ import '../../../core/widgets/geometric_background.dart';
 import '../models/user_profile.dart';
 import '../widgets/dashboard_sidebar.dart';
 import '../widgets/dashboard_header.dart';
+import '../navigation/dashboard_nav_item.dart';
 
 class DashboardShell extends StatelessWidget {
   final Widget child;
   final UserProfile user;
   final int selectedIndex;
   final ValueChanged<int> onItemSelected;
-  final ValueChanged<String>? onRoleChanged;
+  final List<DashboardNavItem> navItems;
+  final VoidCallback? onProfileTap;
+  final String? title;
+  final String? subtitle;
 
   const DashboardShell({
     super.key,
@@ -18,7 +22,10 @@ class DashboardShell extends StatelessWidget {
     required this.user,
     required this.selectedIndex,
     required this.onItemSelected,
-    this.onRoleChanged,
+    required this.navItems,
+    this.onProfileTap,
+    this.title,
+    this.subtitle,
   });
 
   @override
@@ -40,7 +47,7 @@ class DashboardShell extends StatelessWidget {
                       Navigator.of(context).pop();
                     }
                   },
-                  userRole: user.role,
+                  items: navItems,
                 )
               : null,
           body: GeometricBackground(
@@ -53,7 +60,7 @@ class DashboardShell extends StatelessWidget {
                       isExpanded: isDesktop,
                       selectedIndex: selectedIndex,
                       onItemSelected: onItemSelected,
-                      userRole: user.role,
+                      items: navItems,
                     ),
                     
                   // Main Content Area
@@ -63,7 +70,9 @@ class DashboardShell extends StatelessWidget {
                         DashboardHeader(
                           user: user,
                           showHamburger: isMobile,
-                          onRoleChanged: onRoleChanged,
+                          onProfileTap: onProfileTap,
+                          title: title,
+                          subtitle: subtitle,
                         ),
                         Expanded(
                           child: Padding(

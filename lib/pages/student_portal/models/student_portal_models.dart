@@ -3,14 +3,30 @@ class StudentPortalProfile {
   final String fullName;
   final String email;
   final String phone;
+  final String dateOfBirth;
+  final String presentAddress;
+  final String permanentAddress;
+
+  final String fatherName;
+  final String fatherContact;
+  final String motherName;
+  final String motherContact;
+
+  final String sscInstitution;
+  final String sscGpa;
+  final String hscInstitution;
+  final String hscGpa;
+
   final String department;
   final String program;
   final String batch;
   final String academicSession;
   final String semester;
   final String section;
+  final String admissionDate;
   final String academicStatus;
   final String cgpa;
+  
   final String assignedMentorName;
   final String assignedMentorId;
   final String assignedMentorDesignation;
@@ -23,12 +39,24 @@ class StudentPortalProfile {
     required this.fullName,
     required this.email,
     required this.phone,
+    required this.dateOfBirth,
+    required this.presentAddress,
+    required this.permanentAddress,
+    required this.fatherName,
+    required this.fatherContact,
+    required this.motherName,
+    required this.motherContact,
+    required this.sscInstitution,
+    required this.sscGpa,
+    required this.hscInstitution,
+    required this.hscGpa,
     required this.department,
     required this.program,
     required this.batch,
     required this.academicSession,
     required this.semester,
     required this.section,
+    required this.admissionDate,
     required this.academicStatus,
     required this.cgpa,
     required this.assignedMentorName,
@@ -69,51 +97,5 @@ class StudentCourseResult {
     required this.credits,
     required this.grade,
     required this.gradePoint,
-  });
-}
-
-class StudentPortalMeeting {
-  final String meetingId;
-  final String title;
-  final String mentorName;
-  final DateTime dateTime;
-  final String duration;
-  final String mode; // 'Face-to-Face', 'Online'
-  final String locationOrLink;
-  final String agenda;
-  final String status; // 'Scheduled', 'Completed', 'Cancelled'
-  final String? summary;
-
-  const StudentPortalMeeting({
-    required this.meetingId,
-    required this.title,
-    required this.mentorName,
-    required this.dateTime,
-    required this.duration,
-    required this.mode,
-    required this.locationOrLink,
-    required this.agenda,
-    required this.status,
-    this.summary,
-  });
-}
-
-class StudentCounsellingRequest {
-  final String requestId;
-  final String subject;
-  final String category;
-  final String message;
-  final DateTime submissionDate;
-  final String status; // 'Pending', 'Approved', 'Rejected', 'Completed'
-  final String? mentorResponse;
-
-  const StudentCounsellingRequest({
-    required this.requestId,
-    required this.subject,
-    required this.category,
-    required this.message,
-    required this.submissionDate,
-    required this.status,
-    this.mentorResponse,
   });
 }

@@ -1,3 +1,5 @@
+import '../../../../core/models/attention.dart';
+
 class StudentModel {
   final String studentId;
   final String fullName;
@@ -12,6 +14,12 @@ class StudentModel {
   final String? gpa;
   final String? attentionReason;
 
+  /// Automatic attention level (none / warning / serious), see AttentionLevel.
+  final String attentionLevel;
+
+  /// The Firestore document ID, when loaded from Firestore.
+  final String? docId;
+
   const StudentModel({
     required this.studentId,
     required this.fullName,
@@ -25,5 +33,37 @@ class StudentModel {
     this.phone,
     this.gpa,
     this.attentionReason,
+    this.attentionLevel = AttentionLevel.none,
+    this.docId,
   });
+
+  /// Builds a student from a Firestore `students` record. Missing fields are
+  /// shown as "—" rather than made-up values.
+  factory StudentModel.fromFirestore(Map<String, dynamic> data, String docId) {
+    String text(String key) {
+      final v = data[key];
+      return (v == null || '$v'.trim().isEmpty) ? '—' : '$v';
+    }
+
+    final status = text('studentStatus') == '—' ? 'Active' : text('studentStatus');
+    final attention = StudentAttention.fromMap(data['attention']);
+    final level = effectiveAttentionLevel(data);
+    return StudentModel(
+      studentId: text('studentId') == '—' ? docId : text('studentId'),
+      fullName: text('fullName') == '—' ? 'Unnamed student' : text('fullName'),
+      department: text('department'),
+      program: text('program'),
+      batch: text('batch'),
+      semester: text('currentSemester'),
+      academicStatus: status,
+      performanceCategory: AttentionLevel.label(level),
+      attentionLevel: level,
+      attentionReason: attention.reasons.isNotEmpty
+          ? attention.summary
+          : (status == 'Requires Attention' ? 'Marked "Requires Attention" by staff.' : null),
+      email: data['email'] as String?,
+      phone: data['contactNumber'] as String?,
+      docId: docId,
+    );
+  }
 }

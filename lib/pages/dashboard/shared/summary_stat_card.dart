@@ -16,8 +16,10 @@ class SummaryStatCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final isMobile = MediaQuery.of(context).size.width < 600;
+
     return Container(
-      padding: const EdgeInsets.all(20.0),
+      padding: EdgeInsets.all(isMobile ? 16.0 : 20.0),
       decoration: BoxDecoration(
         color: AppColors.inputBackground,
         borderRadius: BorderRadius.circular(20.0),
@@ -25,7 +27,7 @@ class SummaryStatCard extends StatelessWidget {
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
-        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        mainAxisAlignment: MainAxisAlignment.center,
         children: [
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -33,8 +35,8 @@ class SummaryStatCard extends StatelessWidget {
               Expanded(
                 child: Text(
                   title,
-                  style: const TextStyle(
-                    fontSize: 14,
+                  style: TextStyle(
+                    fontSize: isMobile ? 12 : 14,
                     fontWeight: FontWeight.w500,
                     color: AppColors.textSecondary,
                   ),
@@ -43,13 +45,14 @@ class SummaryStatCard extends StatelessWidget {
                 ),
               ),
               const SizedBox(width: 8),
-              Icon(icon, color: AppColors.textPrimary, size: 20),
+              Icon(icon, color: AppColors.textPrimary, size: isMobile ? 18 : 20),
             ],
           ),
+          SizedBox(height: isMobile ? 8 : 12),
           Text(
             value,
-            style: const TextStyle(
-              fontSize: 32,
+            style: TextStyle(
+              fontSize: isMobile ? 26 : 32,
               fontWeight: FontWeight.w700,
               color: AppColors.textPrimary,
               letterSpacing: -1.0,

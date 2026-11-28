@@ -1,0 +1,282 @@
+rules_version = '2';
+
+// MANTRANA security rules: university and role level.
+//
+// Who is asking:
+//   - Demo logins (<id>@demo.mantrana.app) get the role of their demo ID;
+//     madmin is the Master Admin, the others work in "demo-university".
+//   - Everyone else is found through accounts/{uid} -> users/{userDocId},
+//     which holds their university, role tier, role and department.
+//
+// What they may do:
+//   - Master Admin: everything.
+//   - Nobody else ever reaches another university's records.
+//   - University Admin / Admin Panel Members: their university's records.
+//   - Staff (coordinators, teachers, custom positions): read their
+//     university's records; write students, sections, meetings, counselling,
+//     mentor assignments and staff/student accounts. The app adds the finer
+//     permission and department checks.
+//   - Students: their own student record, sections, meetings, counselling
+//     requests and notifications, and their mentor's profile.
+//   - Guardians (not signed in): a guardian card, only by its exact key.
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ---- Identity -----------------------------------------------------------
+
+    function signedIn() { return request.auth != null; }
+
+    function isDemo() {
+      return signedIn()
+        && request.auth.token.email is string
+        && request.auth.token.email.matches('^[a-z]+@demo[.]mantrana[.]app$');
+    }
+    function demoId() { return request.auth.token.email.split('@')[0]; }
+
+    function hasAccount() {
+      return signedIn() && exists(/databases/$(database)/documents/accounts/$(request.auth.uid));
+    }
+    function myUserDocId() {
+      return get(/databases/$(database)/documents/accounts/$(request.auth.uid)).data.userDocId;
+    }
+    function me() {
+      return get(/databases/$(database)/documents/users/$(myUserDocId())).data;
+    }
+
+    // Role tier of a user record; older records only have the role name.
+    function tierOfUser(u) {
+      return 'roleTier' in u ? u.roleTier
+        : u.get('role', '') == 'Master Admin' ? 'platform'
+        : u.get('role', '') == 'University Admin' ? 'universityOwner'
+        : u.get('role', '') == 'Admin Panel Member' ? 'admin'
+        : u.get('role', '') == 'Student' ? 'student'
+        : 'staff';
+    }
+    function demoTier() {
+      return demoId() == 'madmin' ? 'platform'
+        : demoId() == 'uadmin' ? 'universityOwner'
+        : demoId() == 'adminp' ? 'admin'
+        : demoId() == 'student' ? 'student'
+        : 'staff';
+    }
+
+    function tier() { return isDemo() ? demoTier() : (hasAccount() ? tierOfUser(me()) : 'none'); }
+    function myUni() { return isDemo() ? 'demo-university' : me().get('universityId', ''); }
+    function myRoleId() { return isDemo() ? (demoId() == 'dept' ? 'ROLE_COORD' : '') : me().get('roleId', ''); }
+    function myStudentDoc() { return isDemo() ? '' : me().get('studentDocId', ''); }
+    function notSuspended() { return isDemo() || me().get('accountStatus', 'Active') != 'Suspended'; }
+
+    function isMaster() { return signedIn() && tier() == 'platform' && notSuspended(); }
+
+    // Signed in, active, and belongs to university [u].
+    function member(u) {
+      return signedIn() && tier() in ['universityOwner', 'admin', 'staff', 'student']
+        && notSuspended() && myUni() == u;
+    }
+    function isAdmin(u) { return isMaster() || (member(u) && tier() in ['universityOwner', 'admin']); }
+    function isStaffOrAdmin(u) { return isMaster() || (member(u) && tier() in ['universityOwner', 'admin', 'staff']); }
+    function isStudentOf(u) { return member(u) && tier() == 'student'; }
+
+    // The new record stays in the same university.
+    function sameUni() { return request.resource.data.universityId == resource.data.universityId; }
+
+    // ---- Master Admin: everything --------------------------------------------
+
+    match /{document=**} {
+      allow read, write: if isMaster();
+    }
+
+    // ---- Universities ----------------------------------------------------------
+
+    match /universities/{universityId} {
+      // Anyone may open one university by ID: users check their university's
+      // status at sign-in, and guardians before showing a card.
+      allow get: if true;
+    }
+
+    // ---- Login links -----------------------------------------------------------
+
+    match /accounts/{authUid} {
+      allow get: if signedIn() && request.auth.uid == authUid;
+      // Only a true link: the user record must name this login.
+      allow create: if signedIn()
+        && request.resource.data.keys().hasOnly(['userDocId'])
+        && request.resource.data.userDocId is string
+        && getAfter(/databases/$(database)/documents/users/$(request.resource.data.userDocId)).data.get('authUid', '') == authUid;
+    }
+
+    // ---- Accounts (staff, admins, student logins) ----------------------------
+
+    match /users/{userDocId} {
+      function own() { return signedIn() && resource.data.get('authUid', '') == request.auth.uid; }
+
+      // Account tiers the signed-in user may create or change.
+      function manageable(u) {
+        return tierOfUser(u) in (tier() == 'universityOwner' ? ['admin', 'staff', 'student'] : ['staff', 'student']);
+      }
+
+      allow read: if own()
+        // First sign-in of an account not yet linked to a login.
+        || (signedIn() && resource.data.get('authUid', null) == null
+            && resource.data.get('email', '') == request.auth.token.email)
+        || isStaffOrAdmin(resource.data.universityId)
+        // A student may see their mentor's profile.
+        || (isStudentOf(resource.data.universityId)
+            && userDocId == get(/databases/$(database)/documents/students/$(myStudentDoc())).data.get('assignedMentorId', ''));
+
+      allow create: if isStaffOrAdmin(request.resource.data.universityId) && manageable(request.resource.data);
+
+      allow update: if (isStaffOrAdmin(resource.data.universityId) && sameUni()
+            && manageable(resource.data) && manageable(request.resource.data))
+        // Linking a login on first sign-in.
+        || (signedIn() && resource.data.get('authUid', null) == null
+            && resource.data.get('email', '') == request.auth.token.email
+            && request.resource.data.authUid == request.auth.uid
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['authUid', 'password']))
+        // Clearing "must change password" after changing it.
+        || (own() && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['mustChangePassword']));
+
+      allow delete: if isAdmin(resource.data.universityId) && manageable(resource.data);
+    }
+
+    // ---- Students --------------------------------------------------------------
+
+    match /students/{studentDocId} {
+      allow read: if isStaffOrAdmin(resource.data.universityId)
+        || (isStudentOf(resource.data.universityId) && studentDocId == myStudentDoc());
+      allow create: if isStaffOrAdmin(request.resource.data.universityId);
+      allow update: if isStaffOrAdmin(resource.data.universityId) && sameUni();
+      allow delete: if isAdmin(resource.data.universityId);
+    }
+
+    // ---- University setup --------------------------------------------------------
+
+    function setupRead() { return member(resource.data.universityId); }
+
+    // Departments, programs and sessions: admins only.
+    function adminCreate() { return isAdmin(request.resource.data.universityId); }
+    function adminUpdate() { return isAdmin(resource.data.universityId) && sameUni(); }
+    function adminDelete() { return isAdmin(resource.data.universityId); }
+
+    match /departments/{id} {
+      allow read: if setupRead();
+      allow create: if adminCreate();
+      allow update: if adminUpdate();
+      allow delete: if adminDelete();
+    }
+    match /programs/{id} {
+      allow read: if setupRead();
+      allow create: if adminCreate();
+      allow update: if adminUpdate();
+      allow delete: if adminDelete();
+    }
+    match /sessions/{id} {
+      allow read: if setupRead();
+      allow create: if adminCreate();
+      allow update: if adminUpdate();
+      allow delete: if adminDelete();
+    }
+
+    // Courses (with their mark distribution) and assessment types: only the
+    // coordinator of the record's department (and the Master Admin).
+    // Admin Panel members can read them but not change them.
+    function myDept() { return isDemo() ? '' : me().get('departmentId', ''); }
+    function ownDeptCoordinator(u, dept) { return member(u) && myRoleId() == 'ROLE_COORD' && dept == myDept(); }
+    function deptCreate() {
+      return ownDeptCoordinator(request.resource.data.universityId, request.resource.data.get('departmentId', ''));
+    }
+    function deptUpdate() {
+      return sameUni()
+        && ownDeptCoordinator(resource.data.universityId, resource.data.get('departmentId', ''))
+        && request.resource.data.get('departmentId', '') == resource.data.get('departmentId', '');
+    }
+    function deptDelete() {
+      return ownDeptCoordinator(resource.data.universityId, resource.data.get('departmentId', ''));
+    }
+
+    match /courses/{id} {
+      allow read: if setupRead();
+      allow create: if deptCreate();
+      allow update: if deptUpdate();
+      allow delete: if deptDelete();
+    }
+
+    // Assessment types (Class Test, Midterm, Lab Report...).
+    match /assessmentTypes/{id} {
+      allow read: if setupRead();
+      allow create: if deptCreate();
+      allow update: if deptUpdate();
+      allow delete: if deptDelete();
+    }
+
+    // Custom staff positions: managed by admins.
+    match /roles/{id} {
+      allow read: if member(resource.data.universityId);
+      allow create: if isAdmin(request.resource.data.universityId);
+      allow update: if isAdmin(resource.data.universityId) && sameUni();
+      allow delete: if isAdmin(resource.data.universityId);
+    }
+
+    // ---- Mentoring and teaching ------------------------------------------------
+
+    match /mentorAssignments/{id} {
+      allow read: if isStaffOrAdmin(resource.data.universityId);
+      allow create: if isStaffOrAdmin(request.resource.data.universityId);
+      allow update: if isStaffOrAdmin(resource.data.universityId) && sameUni();
+      allow delete: if isAdmin(resource.data.universityId);
+    }
+
+    match /sections/{id} {
+      allow read: if isStaffOrAdmin(resource.data.universityId)
+        || (isStudentOf(resource.data.universityId) && myStudentDoc() in resource.data.studentDocIds);
+      allow create: if isStaffOrAdmin(request.resource.data.universityId);
+      allow update: if isStaffOrAdmin(resource.data.universityId) && sameUni();
+      allow delete: if isStaffOrAdmin(resource.data.universityId);
+    }
+
+    match /meetings/{id} {
+      allow read: if isStaffOrAdmin(resource.data.universityId)
+        || (isStudentOf(resource.data.universityId) && resource.data.studentDocId == myStudentDoc());
+      allow create: if isStaffOrAdmin(request.resource.data.universityId);
+      allow update: if isStaffOrAdmin(resource.data.universityId) && sameUni();
+      allow delete: if isAdmin(resource.data.universityId);
+    }
+
+    match /counsellingRequests/{id} {
+      allow read: if isStaffOrAdmin(resource.data.universityId)
+        || (isStudentOf(resource.data.universityId) && resource.data.studentDocId == myStudentDoc());
+      allow create: if isStaffOrAdmin(request.resource.data.universityId)
+        || (isStudentOf(request.resource.data.universityId)
+            && request.resource.data.studentDocId == myStudentDoc());
+      allow update: if isStaffOrAdmin(resource.data.universityId) && sameUni();
+      allow delete: if isAdmin(resource.data.universityId);
+    }
+
+    // ---- Notifications ------------------------------------------------------------
+
+    match /notifications/{id} {
+      allow read: if hasAccount() && resource.data.recipientId == myUserDocId();
+      allow create: if member(request.resource.data.universityId);
+      allow update: if hasAccount() && resource.data.recipientId == myUserDocId()
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['isUnread']);
+    }
+
+    // ---- Audit logs (one log per university, plus "platform") ----------------
+
+    match /auditLogs/{scope}/entries/{id} {
+      allow read: if isStaffOrAdmin(scope);
+      allow create: if member(scope);
+    }
+
+    // ---- Guardian cards -------------------------------------------------------------
+
+    match /guardianCards/{key} {
+      // Open one card by its exact key (Student ID + date of birth); never list.
+      allow get: if true;
+      allow list: if isStaffOrAdmin(resource.data.universityId);
+      allow create: if isStaffOrAdmin(request.resource.data.universityId);
+      allow update: if isStaffOrAdmin(resource.data.universityId) && sameUni();
+      allow delete: if isStaffOrAdmin(resource.data.universityId);
+    }
+  }
+}

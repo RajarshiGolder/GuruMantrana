@@ -1,14 +1,16 @@
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart';
 import '../../../../core/constants/app_colors.dart';
-import '../data/student_portal_demo_data.dart';
+import '../data/student_portal_data.dart';
+import '../../../core/session/app_session.dart';
+import '../../dashboard/shared/password_dialogs.dart';
 
 class StudentProfilePage extends StatelessWidget {
   const StudentProfilePage({super.key});
 
   @override
   Widget build(BuildContext context) {
-    const profile = StudentPortalDemoData.profile;
+    final profile = StudentPortalScope.of(context).profile;
 
     return SingleChildScrollView(
       child: Column(
@@ -17,6 +19,18 @@ class StudentProfilePage extends StatelessWidget {
           Text('My Profile', style: Theme.of(context).textTheme.headlineMedium),
           const SizedBox(height: 8),
           Text('View your registered student record and academic information.', style: Theme.of(context).textTheme.bodyMedium),
+          if (AppSession().userId != null) ...[
+            const SizedBox(height: 16),
+            OutlinedButton.icon(
+              onPressed: () => showChangeMyPasswordDialog(context),
+              style: OutlinedButton.styleFrom(
+                foregroundColor: AppColors.textPrimary,
+                side: const BorderSide(color: AppColors.border),
+              ),
+              icon: const Icon(Icons.lock_reset, size: 18),
+              label: const Text('Change Password'),
+            ),
+          ],
           const SizedBox(height: 32),
 
           // Header Card
@@ -71,15 +85,53 @@ class StudentProfilePage extends StatelessWidget {
             children: [
               _buildRow('Full Name', profile.fullName),
               _buildRow('Student ID', profile.studentId),
+              _buildRow('Date of Birth', profile.dateOfBirth),
               _buildRow('Email Address', profile.email),
               _buildRow('Phone Number', profile.phone),
+              const SizedBox(height: 12),
+              _buildRow('Present Address', profile.presentAddress),
+              _buildRow('Permanent Address', profile.permanentAddress),
+            ],
+          ),
+          const SizedBox(height: 24),
+
+          // Parental Information
+          _buildSectionCard(
+            title: 'Parental Information',
+            children: [
+              const Text("Father's Information", style: TextStyle(fontWeight: FontWeight.w600, fontSize: 14, color: AppColors.textPrimary)),
+              const SizedBox(height: 12),
+              _buildRow('Name', profile.fatherName),
+              _buildRow('Contact', profile.fatherContact),
+              const Divider(height: 32),
+              const Text("Mother's Information", style: TextStyle(fontWeight: FontWeight.w600, fontSize: 14, color: AppColors.textPrimary)),
+              const SizedBox(height: 12),
+              _buildRow('Name', profile.motherName),
+              _buildRow('Contact', profile.motherContact),
+            ],
+          ),
+          const SizedBox(height: 24),
+
+          // Previous Academic
+          _buildSectionCard(
+            title: 'Previous Academic Records',
+            children: [
+              const Text("HSC / Equivalent", style: TextStyle(fontWeight: FontWeight.w600, fontSize: 14, color: AppColors.textPrimary)),
+              const SizedBox(height: 12),
+              _buildRow('Institution', profile.hscInstitution),
+              _buildRow('GPA', profile.hscGpa),
+              const Divider(height: 32),
+              const Text("SSC / Equivalent", style: TextStyle(fontWeight: FontWeight.w600, fontSize: 14, color: AppColors.textPrimary)),
+              const SizedBox(height: 12),
+              _buildRow('Institution', profile.sscInstitution),
+              _buildRow('GPA', profile.sscGpa),
             ],
           ),
           const SizedBox(height: 24),
 
           // Academic Details
           _buildSectionCard(
-            title: 'Academic Profile',
+            title: 'Department & Program Profile',
             children: [
               _buildRow('Department', profile.department),
               _buildRow('Program', profile.program),
@@ -87,6 +139,7 @@ class StudentProfilePage extends StatelessWidget {
               _buildRow('Academic Session', profile.academicSession),
               _buildRow('Current Semester', profile.semester),
               _buildRow('Section', profile.section),
+              _buildRow('Admission Date', profile.admissionDate),
             ],
           ),
           const SizedBox(height: 24),

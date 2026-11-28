@@ -1,17 +1,33 @@
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart';
+import '../../dashboard/shared/marks_breakdown.dart';
+import '../../dashboard/shared/filterable_list.dart';
 import '../../../../core/constants/app_colors.dart';
 import '../../dashboard/shared/summary_stat_card.dart';
-import '../data/student_portal_demo_data.dart';
+import '../data/student_portal_data.dart';
+import '../../../core/session/app_session.dart';
+import '../../../core/models/section_models.dart';
+import '../../../core/services/section_service.dart';
+import '../../dashboard/shared/mentoring_widgets.dart';
 
 class AcademicProgressPage extends StatelessWidget {
   const AcademicProgressPage({super.key});
 
   @override
   Widget build(BuildContext context) {
-    const profile = StudentPortalDemoData.profile;
-    final semesters = StudentPortalDemoData.semesterRecords;
-    final courses = StudentPortalDemoData.currentCourses;
+    final profile = StudentPortalScope.of(context).profile;
+    final semesters = StudentPortalScope.of(context).semesters;
+    final creditsCompleted = semesters.fold<int>(0, (sum, s) => sum + s.creditsCompleted);
+    final cgpa = double.tryParse(profile.cgpa);
+    final (String, String)? standing = cgpa == null
+        ? null
+        : cgpa >= 3.5
+            ? ('Excellent', 'You are maintaining an outstanding academic record. Keep it up.')
+            : cgpa >= 3.0
+                ? ('Good', 'You are doing well. Talk to your mentor about pushing your results further.')
+                : cgpa >= 2.5
+                    ? ('Satisfactory', 'Your results are acceptable. Your mentor can help you plan improvements.')
+                    : ('Needs Improvement', 'Your results need attention. Please request counselling with your mentor.');
 
     return SingleChildScrollView(
       child: Column(
@@ -35,8 +51,8 @@ class AcademicProgressPage extends StatelessWidget {
                 childAspectRatio: 1.8,
                 children: [
                   SummaryStatCard(title: 'Cumulative GPA (CGPA)', value: profile.cgpa, icon: Icons.school_outlined),
-                  const SummaryStatCard(title: 'Previous Semester GPA', value: '3.90', icon: Icons.trending_up_outlined),
-                  const SummaryStatCard(title: 'Credits Completed', value: '48', icon: Icons.task_alt_outlined),
+                  SummaryStatCard(title: 'Previous Semester GPA', value: semesters.isEmpty ? '—' : semesters.last.gpa, icon: Icons.trending_up_outlined),
+                  SummaryStatCard(title: 'Credits Completed', value: '$creditsCompleted', icon: Icons.task_alt_outlined),
                   SummaryStatCard(title: 'Current Semester', value: profile.semester, icon: Icons.calendar_month_outlined),
                 ],
               );
@@ -44,35 +60,34 @@ class AcademicProgressPage extends StatelessWidget {
           ),
           const SizedBox(height: 32),
 
-          // Academic Insights Banner
-          Container(
-            padding: const EdgeInsets.all(20),
-            decoration: BoxDecoration(
-              color: AppColors.accent.withValues(alpha: 0.15),
-              borderRadius: BorderRadius.circular(20),
-              border: Border.all(color: AppColors.accent),
-            ),
-            child: Row(
-              children: [
-                const Icon(Icons.stars, color: AppColors.textPrimary, size: 28),
-                const SizedBox(width: 16),
-                const Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text('Academic Standing: Excellent', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 15, color: AppColors.textPrimary)),
-                      SizedBox(height: 2),
-                      Text(
-                        'You are maintaining an outstanding academic record. Keep up the high standard in your course assignments and project deliverables.',
-                        style: TextStyle(fontSize: 13, color: AppColors.textPrimary),
-                      ),
-                    ],
+          // Academic standing, worked out from the CGPA (hidden when there is none)
+          if (standing != null) ...[
+            Container(
+              padding: const EdgeInsets.all(20),
+              decoration: BoxDecoration(
+                color: AppColors.accent.withValues(alpha: 0.15),
+                borderRadius: BorderRadius.circular(20),
+                border: Border.all(color: AppColors.accent),
+              ),
+              child: Row(
+                children: [
+                  const Icon(Icons.stars, color: AppColors.textPrimary, size: 28),
+                  const SizedBox(width: 16),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text('Academic Standing: ${standing.$1}', style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 15, color: AppColors.textPrimary)),
+                        const SizedBox(height: 2),
+                        Text(standing.$2, style: const TextStyle(fontSize: 13, color: AppColors.textPrimary)),
+                      ],
+                    ),
                   ),
-                ),
-              ],
+                ],
+              ),
             ),
-          ),
-          const SizedBox(height: 32),
+            const SizedBox(height: 32),
+          ],
 
           // Semester-wise Performance
           const Text('Semester-Wise Performance', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w600, color: AppColors.textPrimary)),
@@ -84,7 +99,9 @@ class AcademicProgressPage extends StatelessWidget {
               borderRadius: BorderRadius.circular(20),
               border: Border.all(color: AppColors.containerBorder),
             ),
-            child: ListView.separated(
+            child: semesters.isEmpty
+                ? const Text('No semester results have been recorded yet.', style: TextStyle(color: AppColors.textSecondary))
+                : ListView.separated(
               shrinkWrap: true,
               physics: const NeverScrollableScrollPhysics(),
               itemCount: semesters.length,
@@ -119,17 +136,59 @@ class AcademicProgressPage extends StatelessWidget {
           ),
           const SizedBox(height: 32),
 
-          // Current Courses Grade Breakdown
-          const Text('Current Courses Grade Breakdown (Semester 4)', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w600, color: AppColors.textPrimary)),
+          // Courses the student is enrolled in this term
+          const Text('My Courses', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w600, color: AppColors.textPrimary)),
           const SizedBox(height: 16),
-          ListView.separated(
-            shrinkWrap: true,
-            physics: const NeverScrollableScrollPhysics(),
-            itemCount: courses.length,
-            separatorBuilder: (context, index) => const SizedBox(height: 12),
-            itemBuilder: (context, index) {
-              final course = courses[index];
-              return Container(
+          const _EnrolledCourses(),
+          const SizedBox(height: 48),
+        ],
+      ),
+    );
+  }
+}
+
+/// The course sections the signed-in student is enrolled in, with teachers.
+class _EnrolledCourses extends StatefulWidget {
+  const _EnrolledCourses();
+
+  @override
+  State<_EnrolledCourses> createState() => _EnrolledCoursesState();
+}
+
+class _EnrolledCoursesState extends State<_EnrolledCourses> {
+  final _stream = SectionService().streamEnrolled();
+
+  @override
+  Widget build(BuildContext context) {
+    if (!StudentPortalScope.of(context).isLive) {
+      return const Text('Demo accounts have no course enrolments.', style: TextStyle(color: AppColors.textSecondary));
+    }
+    return LiveList<CourseSection>(
+      stream: _stream,
+      builder: (context, sections) {
+        if (sections.isEmpty) {
+          return const Text('You are not enrolled in any course sections yet.', style: TextStyle(color: AppColors.textSecondary));
+        }
+        final me = AppSession().studentDocId;
+        return FilterableList<CourseSection>(
+          items: sections,
+          searchHint: 'Search course or teacher',
+          searchText: (s) => '${s.title} ${s.teacherName}',
+          filters: [
+            ListFilter('Session', (s) => s.session),
+            ListFilter('Grade', (s) => s.grades[me]?.letter ?? 'Not graded'),
+          ],
+          sorts: [
+            ListSort('Course', (s) => s.title),
+            ListSort('Marks (highest first)', (s) => s.grades[me]?.marks, descending: true),
+            ListSort('Teacher', (s) => s.teacherName),
+          ],
+          builder: (context, shown) => Column(
+          children: [
+            for (final s in shown)
+              Container(
+                width: double.infinity,
+                margin: const EdgeInsets.only(bottom: 12),
                 padding: const EdgeInsets.all(20),
                 decoration: BoxDecoration(
                   color: AppColors.inputBackground,
@@ -137,32 +196,55 @@ class AcademicProgressPage extends StatelessWidget {
                   border: Border.all(color: AppColors.containerBorder),
                 ),
                 child: Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
+                    const Icon(Icons.menu_book_outlined, color: AppColors.textPrimary),
+                    const SizedBox(width: 14),
                     Expanded(
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Text('${course.courseCode} — ${course.courseName}', style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14)),
-                          Text('${course.credits} Academic Credits', style: const TextStyle(fontSize: 12, color: AppColors.textSecondary)),
+                          Text(s.title, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14)),
+                          Text(
+                            'Teacher: ${s.teacherName}${s.session.isEmpty ? '' : ' • ${s.session}'}',
+                            style: const TextStyle(fontSize: 12, color: AppColors.textSecondary),
+                          ),
                         ],
                       ),
                     ),
-                    Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
-                      decoration: BoxDecoration(
-                        color: AppColors.accent.withValues(alpha: 0.2),
-                        borderRadius: BorderRadius.circular(8),
-                      ),
-                      child: Text('Grade: ${course.grade}', style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13, color: AppColors.textPrimary)),
+                    _GradeChip(grade: s.grades[AppSession().studentDocId]),
+                    const SizedBox(width: 8),
+                    TextButton(
+                      onPressed: () => showMarksBreakdown(context, s, AppSession().studentDocId ?? ''),
+                      child: const Text('View marks'),
                     ),
                   ],
                 ),
-              );
-            },
+              ),
+          ],
           ),
-          const SizedBox(height: 48),
-        ],
+        );
+      },
+    );
+  }
+}
+
+/// The student's grade in a course, or "Not graded yet".
+class _GradeChip extends StatelessWidget {
+  final StudentGrade? grade;
+  const _GradeChip({required this.grade});
+
+  @override
+  Widget build(BuildContext context) {
+    final g = grade;
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+      decoration: BoxDecoration(
+        color: g == null ? AppColors.background : AppColors.accent.withValues(alpha: 0.2),
+        borderRadius: BorderRadius.circular(8),
+      ),
+      child: Text(
+        g == null ? 'Not graded yet' : g.summary,
+        style: TextStyle(fontWeight: FontWeight.w700, fontSize: 12, color: g == null ? AppColors.textSecondary : AppColors.textPrimary),
       ),
     );
   }

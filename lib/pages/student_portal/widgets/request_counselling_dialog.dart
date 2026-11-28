@@ -1,165 +1,120 @@
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart';
-import '../../../../core/constants/app_colors.dart';
+import '../../../core/constants/app_colors.dart';
+import '../../../core/services/mentoring_service.dart';
+import '../../../core/session/app_session.dart';
+import '../../dashboard/shared/mentoring_widgets.dart';
 
+/// Sends a counselling request to a student's mentor. Students use it for
+/// themselves (no arguments); coordinators pass the student.
 class RequestCounsellingDialog extends StatefulWidget {
-  const RequestCounsellingDialog({super.key});
+  final String? studentDocId;
+  final String? studentName;
+
+  const RequestCounsellingDialog({super.key, this.studentDocId, this.studentName});
 
   @override
   State<RequestCounsellingDialog> createState() => _RequestCounsellingDialogState();
 }
 
 class _RequestCounsellingDialogState extends State<RequestCounsellingDialog> {
-  final _formKey = GlobalKey<FormState>();
-  
-  final _subjectController = TextEditingController();
-  final _messageController = TextEditingController();
-  
-  String _selectedCategory = 'Academic Difficulty';
+  static const _categories = ['Academic Performance', 'Attendance', 'Career Guidance', 'Personal Wellbeing', 'Course Selection', 'Other'];
+
+  final _subject = TextEditingController();
+  final _message = TextEditingController();
+  String _category = _categories.first;
+  bool _busy = false;
+
+  String? get _studentDocId => widget.studentDocId ?? AppSession().studentDocId;
 
   @override
   void dispose() {
-    _subjectController.dispose();
-    _messageController.dispose();
+    _subject.dispose();
+    _message.dispose();
     super.dispose();
   }
 
-  void _submit() {
-    if (_formKey.currentState?.validate() ?? false) {
-      Navigator.pop(context);
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Counselling request submitted to your assigned mentor!'),
-          behavior: SnackBarBehavior.floating,
-        ),
+  Future<void> _submit() async {
+    final id = _studentDocId;
+    if (id == null) {
+      showResult(context, 'Demo accounts cannot send requests. Sign in with a real student account.', error: true);
+      return;
+    }
+    setState(() => _busy = true);
+    try {
+      await MentoringService().requestCounselling(
+        studentDocId: id,
+        subject: _subject.text,
+        category: _category,
+        message: _message.text,
       );
+      if (mounted) {
+        Navigator.pop(context, true);
+        showResult(context, 'Counselling request sent to the mentor.');
+      }
+    } catch (e) {
+      if (mounted) {
+        showResult(context, errorText(e), error: true);
+        setState(() => _busy = false);
+      }
     }
   }
 
   @override
   Widget build(BuildContext context) {
-    final Size screenSize = MediaQuery.of(context).size;
-    final double dialogWidth = screenSize.width > 700 ? 540 : screenSize.width * 0.9;
-
-    return Dialog(
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-      elevation: 0,
-      backgroundColor: Colors.transparent,
-      child: Container(
-        width: dialogWidth,
-        padding: const EdgeInsets.all(28),
-        decoration: BoxDecoration(
-          color: AppColors.inputBackground,
-          borderRadius: BorderRadius.circular(20),
-          border: Border.all(color: AppColors.containerBorder),
-        ),
+    final forSomeoneElse = widget.studentName != null;
+    return AlertDialog(
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+      title: Text(
+        forSomeoneElse ? 'Request Counselling for ${widget.studentName}' : 'Request Counselling',
+        style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 18),
+      ),
+      content: SizedBox(
+        width: 480,
         child: SingleChildScrollView(
-          child: Form(
-            key: _formKey,
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    const Text(
-                      'Request Counselling',
-                      style: TextStyle(fontSize: 20, fontWeight: FontWeight.w700, color: AppColors.textPrimary),
-                    ),
-                    IconButton(
-                      onPressed: () => Navigator.pop(context),
-                      icon: const Icon(Icons.close, color: AppColors.textSecondary),
-                      splashRadius: 24,
-                    ),
-                  ],
-                ),
-                const Divider(),
-                const SizedBox(height: 12),
-                
-                const Text('Request Subject *', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
-                const SizedBox(height: 8),
-                TextFormField(
-                  controller: _subjectController,
-                  decoration: _inputDecoration('e.g. Course Load Management Advice'),
-                  validator: (v) => v == null || v.isEmpty ? 'Required field' : null,
-                ),
-                const SizedBox(height: 16),
-
-                const Text('Counselling Category *', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
-                const SizedBox(height: 8),
-                DropdownButtonFormField<String>(
-                  // ignore: deprecated_member_use
-                  value: _selectedCategory,
-                  decoration: _inputDecoration('Select category'),
-                  items: [
-                    'Academic Difficulty',
-                    'Course Concerns',
-                    'Personal / Adjustment',
-                    'Career Guidance',
-                    'Other',
-                  ].map((cat) {
-                    return DropdownMenuItem(value: cat, child: Text(cat, style: const TextStyle(fontSize: 14)));
-                  }).toList(),
-                  onChanged: (val) {
-                    if (val != null) setState(() => _selectedCategory = val);
-                  },
-                ),
-                const SizedBox(height: 16),
-
-                const Text('Description / Message *', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
-                const SizedBox(height: 8),
-                TextFormField(
-                  controller: _messageController,
-                  maxLines: 4,
-                  decoration: _inputDecoration('Describe your concern or topic you wish to discuss...'),
-                  validator: (v) => v == null || v.isEmpty ? 'Required field' : null,
-                ),
-                const SizedBox(height: 12),
-                const Text(
-                  'Privacy Note: Requests are routed directly to your assigned mentor and protected under university policy.',
-                  style: TextStyle(fontSize: 12, color: AppColors.textSecondary, fontStyle: FontStyle.italic),
-                ),
-                const SizedBox(height: 24),
-
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.end,
-                  children: [
-                    TextButton(
-                      onPressed: () => Navigator.pop(context),
-                      child: const Text('Cancel', style: TextStyle(color: AppColors.textSecondary)),
-                    ),
-                    const SizedBox(width: 16),
-                    ElevatedButton(
-                      onPressed: _submit,
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor: AppColors.accent,
-                        foregroundColor: AppColors.textPrimary,
-                        elevation: 0,
-                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                        padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 12),
-                      ),
-                      child: const Text('Submit Request', style: TextStyle(fontWeight: FontWeight.w600)),
-                    ),
-                  ],
-                ),
-              ],
-            ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                forSomeoneElse
+                    ? 'The request goes to the student\'s assigned mentor.'
+                    : 'Your request goes to your assigned mentor, who can reply or schedule a meeting.',
+                style: const TextStyle(fontSize: 13, color: AppColors.textSecondary),
+              ),
+              const SizedBox(height: 20),
+              const Text('Category *', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
+              const SizedBox(height: 8),
+              DropdownButtonFormField<String>(
+                // ignore: deprecated_member_use
+                value: _category,
+                isExpanded: true,
+                decoration: mentoringInput('Category'),
+                items: _categories.map((c) => DropdownMenuItem(value: c, child: Text(c, style: const TextStyle(fontSize: 14)))).toList(),
+                onChanged: (v) => setState(() => _category = v ?? _category),
+              ),
+              const SizedBox(height: 16),
+              const Text('Subject *', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
+              const SizedBox(height: 8),
+              TextField(controller: _subject, decoration: mentoringInput('e.g. Struggling with Data Structures')),
+              const SizedBox(height: 16),
+              const Text('Message *', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
+              const SizedBox(height: 8),
+              TextField(controller: _message, maxLines: 4, decoration: mentoringInput('Describe what you need help with')),
+            ],
           ),
         ),
       ),
-    );
-  }
-
-  InputDecoration _inputDecoration(String hint) {
-    return InputDecoration(
-      hintText: hint,
-      filled: true,
-      fillColor: AppColors.inputBackground,
-      contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
-      border: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: const BorderSide(color: AppColors.border)),
-      enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: const BorderSide(color: AppColors.border)),
-      focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: const BorderSide(color: AppColors.textPrimary, width: 1.5)),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel', style: TextStyle(color: AppColors.textSecondary))),
+        ElevatedButton(
+          onPressed: _busy ? null : _submit,
+          style: ElevatedButton.styleFrom(backgroundColor: AppColors.accent, foregroundColor: AppColors.textPrimary, elevation: 0),
+          child: _busy
+              ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2, color: AppColors.textPrimary))
+              : const Text('Send Request'),
+        ),
+      ],
     );
   }
 }

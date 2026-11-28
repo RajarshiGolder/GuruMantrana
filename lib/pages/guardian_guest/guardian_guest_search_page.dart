@@ -14,11 +14,18 @@ class GuardianGuestSearchPage extends StatefulWidget {
 
 class _GuardianGuestSearchPageState extends State<GuardianGuestSearchPage> {
   final _formKey = GlobalKey<FormState>();
-  final _studentIdController = TextEditingController(text: 'STU-2024-001'); // Pre-filled demo ID
-  DateTime? _selectedDob = DateTime(2004, 5, 15);
-  
+  final _studentIdController = TextEditingController();
+  DateTime? _selectedDob;
+
   bool _isLoading = false;
   String? _errorMessage;
+
+  // After repeated wrong details, searching pauses for a while to slow down
+  // guessing of dates of birth.
+  static const _maxAttempts = 5;
+  static const _lockDuration = Duration(minutes: 1);
+  int _failedAttempts = 0;
+  DateTime? _lockedUntil;
 
   @override
   void dispose() {
@@ -27,38 +34,65 @@ class _GuardianGuestSearchPageState extends State<GuardianGuestSearchPage> {
   }
 
   void _handleSearch() async {
+    final lockedUntil = _lockedUntil;
+    if (lockedUntil != null && DateTime.now().isBefore(lockedUntil)) {
+      final secs = lockedUntil.difference(DateTime.now()).inSeconds + 1;
+      setState(() => _errorMessage = 'Too many unsuccessful attempts. Please wait $secs seconds and try again.');
+      return;
+    }
+
     if (_selectedDob == null) {
       setState(() => _errorMessage = 'Please select a Date of Birth.');
       return;
     }
 
-    if (_formKey.currentState?.validate() ?? false) {
-      setState(() {
-        _isLoading = true;
-        _errorMessage = null;
-      });
+    if (!(_formKey.currentState?.validate() ?? false)) return;
 
+    setState(() {
+      _isLoading = true;
+      _errorMessage = null;
+    });
+
+    try {
       final result = await GuardianGuestService.verifyAndFetchProfile(
         studentId: _studentIdController.text,
         dateOfBirth: _selectedDob!,
       );
-
       if (!mounted) return;
-
       setState(() => _isLoading = false);
 
       if (result != null) {
+        _failedAttempts = 0;
+        _lockedUntil = null;
         Navigator.push(
           context,
-          MaterialPageRoute(
-            builder: (_) => GuardianGuestProfilePage(profile: result),
-          ),
+          MaterialPageRoute(builder: (_) => GuardianGuestProfilePage(profile: result)),
         );
-      } else {
-        setState(() {
-          _errorMessage = "We couldn't verify the student information. Please check the details and try again.";
-        });
+        return;
       }
+
+      _failedAttempts++;
+      setState(() {
+        if (_failedAttempts >= _maxAttempts) {
+          _failedAttempts = 0;
+          _lockedUntil = DateTime.now().add(_lockDuration);
+          _errorMessage = 'Too many unsuccessful attempts. Please wait a minute and try again.';
+        } else {
+          _errorMessage = "We couldn't verify the student information. Please check the Student ID and date of birth.";
+        }
+      });
+    } on GuardianAccessException catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _isLoading = false;
+        _errorMessage = e.message;
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _isLoading = false;
+        _errorMessage = 'Could not reach the server. Check your connection and try again.';
+      });
     }
   }
 
@@ -100,7 +134,7 @@ class _GuardianGuestSearchPageState extends State<GuardianGuestSearchPage> {
 
                         // Title
                         Text(
-                          'Student Performance Portal',
+                          'Guardian Portal',
                           textAlign: TextAlign.center,
                           style: Theme.of(context).textTheme.headlineMedium?.copyWith(fontSize: 22),
                         ),
@@ -157,7 +191,7 @@ class _GuardianGuestSearchPageState extends State<GuardianGuestSearchPage> {
                             final picked = await showDatePicker(
                               context: context,
                               initialDate: _selectedDob ?? DateTime(2004, 5, 15),
-                              firstDate: DateTime(1990),
+                              firstDate: DateTime(1950),
                               lastDate: DateTime.now(),
                             );
                             if (picked != null) setState(() => _selectedDob = picked);
@@ -225,7 +259,7 @@ class _GuardianGuestSearchPageState extends State<GuardianGuestSearchPage> {
                               SizedBox(width: 8),
                               Expanded(
                                 child: Text(
-                                  'Privacy Notice: Student records are strictly verified. Confidential internal counselling notes and administrative logs are never disclosed.',
+                                  'Privacy notice: guardians see the student\'s profile, mentor contact, published grades and completed meeting summaries. Counselling requests, meeting notes and contact details are never shown.',
                                   style: TextStyle(fontSize: 11, color: AppColors.textSecondary, height: 1.3),
                                 ),
                               ),
