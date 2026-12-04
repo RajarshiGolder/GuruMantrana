@@ -1,6 +1,7 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_core/firebase_core.dart';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import '../../firebase_options.dart';
 
 /// Firebase Authentication: sign-in, sign-out, and creating logins for
@@ -27,7 +28,10 @@ class AuthService {
     final app = existing.isNotEmpty
         ? existing.first
         : await Firebase.initializeApp(name: _creatorAppName, options: DefaultFirebaseOptions.currentPlatform);
-    return FirebaseAuth.instanceFor(app: app);
+    final auth = FirebaseAuth.instanceFor(app: app);
+    // Never stored: several tabs may create accounts at the same time.
+    if (kIsWeb) await auth.setPersistence(Persistence.NONE);
+    return auth;
   }
 
   static String? passwordProblem(String password) =>
@@ -72,13 +76,25 @@ class AuthService {
     return cred.user!;
   }
 
+  /// Whether this login is already linked (false when it cannot be read).
+  /// Can run while the user record is still loading.
+  Future<bool> readLink(String uid) async {
+    try {
+      return (await FirebaseFirestore.instance.collection('accounts').doc(uid).get()).exists;
+    } catch (_) {
+      return false;
+    }
+  }
+
   /// Links a Firebase login to its record in `users` through
   /// `accounts/{uid}`, which the security rules use to find out who is
   /// asking. Written once; later calls do nothing.
-  Future<void> linkAccount(String uid, String userDocId) async {
+  ///
+  /// [known] is a read of the link started earlier (see [readLink]).
+  Future<void> linkAccount(String uid, String userDocId, {Future<bool>? known}) async {
     final ref = FirebaseFirestore.instance.collection('accounts').doc(uid);
     try {
-      if ((await ref.get()).exists) return;
+      if (await (known ?? readLink(uid))) return;
     } catch (_) {
       // Not readable yet (e.g. created for someone else): just try to write.
     }

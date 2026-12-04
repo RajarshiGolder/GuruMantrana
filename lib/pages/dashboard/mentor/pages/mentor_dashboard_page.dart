@@ -1,8 +1,10 @@
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart';
+import '../../../../core/widgets/skeleton.dart';
 import '../../../../core/constants/app_colors.dart';
 import '../../../../core/models/attention.dart';
 import '../../shared/summary_stat_card.dart';
+import '../../shared/list_preset.dart';
 import '../../../../core/services/university_admin_service.dart';
 import '../../../../core/session/app_session.dart';
 import '../../../../core/models/mentoring_models.dart';
@@ -11,6 +13,7 @@ import '../../shared/mentoring_widgets.dart';
 import '../models/student_model.dart';
 import '../widgets/schedule_meeting_dialog.dart';
 import '../widgets/student_detail_dialog.dart';
+import '../../shared/student_profile_dialog.dart';
 
 class MentorDashboardPage extends StatelessWidget {
   final ValueChanged<int> onNavigate;
@@ -30,24 +33,20 @@ class MentorDashboardPage extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    // The mentees are asked for at the same time as the meetings and requests.
     return StreamBuilder<List<StudentModel>>(
       stream: _mentees(),
-      builder: (context, snapshot) {
-        if (snapshot.hasError) {
-          return Text('Error loading mentees: ${snapshot.error}', style: const TextStyle(color: Colors.red));
-        }
-        if (!snapshot.hasData) {
-          return const Center(child: CircularProgressIndicator());
-        }
-        final mentees = snapshot.data!;
-        return LiveList<MentoringMeeting>(
-          stream: MentoringService().streamMeetings(asMentor: true),
-          builder: (context, meetings) => LiveList<CounsellingRequest>(
-            stream: MentoringService().streamRequests(asMentor: true),
-            builder: (context, requests) => _buildDashboard(context, mentees, meetings, requests),
-          ),
-        );
-      },
+      builder: (context, snapshot) => LivePair<MentoringMeeting, CounsellingRequest>(
+        first: MentoringService().streamMeetings(asMentor: true),
+        second: MentoringService().streamRequests(asMentor: true),
+        builder: (context, meetings, requests) {
+          if (snapshot.hasError) {
+            return Text('Error loading mentees: ${snapshot.error}', style: const TextStyle(color: Colors.red));
+          }
+          if (!snapshot.hasData) return const SkeletonPage();
+          return _buildDashboard(context, snapshot.data!, meetings, requests);
+        },
+      ),
     );
   }
 
@@ -59,7 +58,7 @@ class MentorDashboardPage extends StatelessWidget {
   ) {
     final upcoming = meetings.where((m) => m.isUpcoming).toList()..sort((a, b) => a.dateTime.compareTo(b.dateTime));
     final pendingRequests = requests.where((r) => r.isPending).toList();
-    // Serious first, then warning (automatic flags from marks, or set by staff).
+    // Worst risk first (automatic flags from marks, or set by staff).
     final attentionStudents = mentees.where((s) => s.attentionLevel != AttentionLevel.none).toList()
       ..sort((a, b) => AttentionLevel.rank(b.attentionLevel).compareTo(AttentionLevel.rank(a.attentionLevel)));
 
@@ -71,18 +70,15 @@ class MentorDashboardPage extends StatelessWidget {
           LayoutBuilder(
             builder: (context, constraints) {
               int crossAxisCount = constraints.maxWidth >= 1024 ? 4 : (constraints.maxWidth >= 600 ? 2 : 1);
-              return GridView.count(
-                crossAxisCount: crossAxisCount,
-                shrinkWrap: true,
-                physics: const NeverScrollableScrollPhysics(),
-                crossAxisSpacing: 16.0,
-                mainAxisSpacing: 16.0,
-                childAspectRatio: 1.8,
+              return GridView(
+  gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(crossAxisCount: crossAxisCount, crossAxisSpacing: 12, mainAxisSpacing: 12, mainAxisExtent: SummaryStatCard.height),
+  shrinkWrap: true,
+  physics: const NeverScrollableScrollPhysics(),
                 children: [
-                  SummaryStatCard(title: 'My Mentees', value: '${mentees.length}', icon: Icons.school_outlined),
-                  SummaryStatCard(title: 'Upcoming Meetings', value: '${upcoming.length}', icon: Icons.calendar_today_outlined),
-                  SummaryStatCard(title: 'Pending Counselling', value: '${pendingRequests.length}', icon: Icons.question_answer_outlined),
-                  SummaryStatCard(title: 'Attention Required', value: '${attentionStudents.length}', icon: Icons.warning_amber_rounded),
+                  SummaryStatCard(title: 'My Mentees', value: '${mentees.length}', icon: Icons.school_outlined, onTap: DashboardNav.tap(const ['My Students'])),
+                  SummaryStatCard(title: 'Upcoming Meetings', value: '${upcoming.length}', icon: Icons.calendar_today_outlined, onTap: DashboardNav.tap(const ['Schedule Meetings'])),
+                  SummaryStatCard(title: 'Pending Counselling', value: '${pendingRequests.length}', icon: Icons.question_answer_outlined, onTap: DashboardNav.tap(const ['Counselling Sessions'], {PresetKey.status: CounsellingStatus.pending})),
+                  SummaryStatCard(title: 'Attention Required', value: '${attentionStudents.length}', icon: Icons.warning_amber_rounded, tone: StatTone.warning, onTap: DashboardNav.tap(const ['My Students'], {PresetKey.risk: PresetKey.anyRisk})),
                 ],
               );
             },
@@ -184,10 +180,10 @@ class MentorDashboardPage extends StatelessWidget {
   // --- Upcoming Meetings Widget ---
   Widget _buildUpcomingMeetingsCard(BuildContext context, List<MentoringMeeting> upcoming) {
     return Container(
-      padding: const EdgeInsets.all(24),
+      padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
         color: AppColors.inputBackground,
-        borderRadius: BorderRadius.circular(20),
+        borderRadius: BorderRadius.circular(14),
         border: Border.all(color: AppColors.containerBorder),
       ),
       child: Column(
@@ -196,7 +192,7 @@ class MentorDashboardPage extends StatelessWidget {
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              const Text('Upcoming Meetings', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w600, color: AppColors.textPrimary)),
+              Flexible(child: Text('Upcoming Meetings', style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w600, color: AppColors.textPrimary), overflow: TextOverflow.ellipsis)),
               TextButton(
                 onPressed: () => onNavigate(2),
                 child: const Text('View All'),
@@ -255,10 +251,10 @@ class MentorDashboardPage extends StatelessWidget {
   // --- Pending Requests Widget ---
   Widget _buildPendingRequestsCard(BuildContext context, List<CounsellingRequest> requests) {
     return Container(
-      padding: const EdgeInsets.all(24),
+      padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
         color: AppColors.inputBackground,
-        borderRadius: BorderRadius.circular(20),
+        borderRadius: BorderRadius.circular(14),
         border: Border.all(color: AppColors.containerBorder),
       ),
       child: Column(
@@ -267,7 +263,7 @@ class MentorDashboardPage extends StatelessWidget {
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              const Text('Counselling Requests', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w600, color: AppColors.textPrimary)),
+              Flexible(child: Text('Counselling Requests', style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w600, color: AppColors.textPrimary), overflow: TextOverflow.ellipsis)),
               TextButton(
                 onPressed: () => onNavigate(3),
                 child: const Text('View All'),
@@ -321,10 +317,10 @@ class MentorDashboardPage extends StatelessWidget {
   // --- Attention Required Students Widget ---
   Widget _buildAttentionStudentsCard(BuildContext context, List<StudentModel> students) {
     return Container(
-      padding: const EdgeInsets.all(24),
+      padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
         color: AppColors.inputBackground,
-        borderRadius: BorderRadius.circular(20),
+        borderRadius: BorderRadius.circular(14),
         border: Border.all(color: AppColors.containerBorder),
       ),
       child: Column(
@@ -332,7 +328,7 @@ class MentorDashboardPage extends StatelessWidget {
         children: [
           const Text('Student Insights (Attention Needed)', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w600, color: AppColors.textPrimary)),
           const SizedBox(height: 6),
-          const Text('Red: below 40% in an assessment (serious, counselling). Yellow: below 60% (warning zone).', style: TextStyle(fontSize: 12, color: AppColors.textSecondary)),
+          const Text('Red: serious risk (counselling requested). Orange: high risk. Yellow: moderate risk. Zones are set by each department.', style: TextStyle(fontSize: 12, color: AppColors.textSecondary)),
           const SizedBox(height: 16),
           if (students.isEmpty)
             const Padding(
@@ -366,7 +362,7 @@ class MentorDashboardPage extends StatelessWidget {
                   subtitle: Text(st.attentionReason ?? 'Requires review.', style: const TextStyle(fontSize: 12)),
                   trailing: TextButton(
                     onPressed: () {
-                      showDialog(context: context, builder: (_) => StudentDetailDialog(student: st));
+                      st.docId == null ? showDialog(context: context, builder: (_) => StudentDetailDialog(student: st)) : showStudentProfile(context, st.docId!);
                     },
                     child: const Text('View Profile'),
                   ),

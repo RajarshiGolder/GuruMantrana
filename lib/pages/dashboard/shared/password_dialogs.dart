@@ -1,5 +1,6 @@
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart';
+import '../../../core/widgets/notice.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import '../../../core/services/master_admin_service.dart';
 import '../../../core/services/university_admin_service.dart';
@@ -8,10 +9,10 @@ import '../../../core/constants/app_colors.dart';
 import '../../../core/session/app_session.dart';
 
 void _toast(BuildContext context, String message, {bool error = false}) {
+  if (error) return showProblem(context, message);
   ScaffoldMessenger.of(context).showSnackBar(SnackBar(
     content: Text(message),
     behavior: SnackBarBehavior.floating,
-    backgroundColor: error ? Colors.redAccent : null,
   ));
 }
 
@@ -91,7 +92,10 @@ class _AccountPasswordDialogState extends State<_AccountPasswordDialog> {
   }
 
   void _setPassword() {
-    if (!(_formKey.currentState?.validate() ?? false)) return;
+    if (!(_formKey.currentState?.validate() ?? false)) {
+      showWarning(context, formIncomplete);
+      return;
+    }
     _run(
       () => widget.onSetPassword(_password.text.trim()),
       'Password set. ${widget.name} can now sign in with ${widget.email}.',
@@ -184,7 +188,10 @@ class _ChangeMyPasswordDialogState extends State<_ChangeMyPasswordDialog> {
   }
 
   Future<void> _save() async {
-    if (!(_formKey.currentState?.validate() ?? false)) return;
+    if (!(_formKey.currentState?.validate() ?? false)) {
+      showWarning(context, formIncomplete);
+      return;
+    }
     setState(() => _busy = true);
     try {
       await AuthService().changeMyPassword(

@@ -34,6 +34,13 @@ class StudentPortalProfile {
   final String assignedMentorPhone;
   final String assignedMentorOffice;
 
+  /// Mentoring score (starts at 100).
+  final double mentoringScore;
+
+  /// The code the student's guardians use with the Student ID in the
+  /// guardian portal (empty until the university creates one).
+  final String guardianCode;
+
   const StudentPortalProfile({
     required this.studentId,
     required this.fullName,
@@ -65,6 +72,8 @@ class StudentPortalProfile {
     required this.assignedMentorEmail,
     required this.assignedMentorPhone,
     required this.assignedMentorOffice,
+    this.mentoringScore = 100,
+    this.guardianCode = '',
   });
 }
 

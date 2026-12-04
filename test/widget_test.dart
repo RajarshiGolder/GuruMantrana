@@ -15,6 +15,6 @@ void main() {
     await tester.pumpWidget(const MantranaApp());
 
     // Verify that the login page displays the branding.
-    expect(find.text('Mantrana'), findsOneWidget);
+    expect(find.text('Guru Mantrana'), findsOneWidget);
   });
 }

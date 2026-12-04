@@ -1,9 +1,12 @@
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart';
+import '../../../../core/widgets/skeleton.dart';
 import '../../shared/filterable_list.dart';
 import '../../shared/password_dialogs.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import '../../../../core/constants/app_colors.dart';
+import '../../../../core/services/bulk_import.dart';
+import '../../shared/bulk_import_dialog.dart';
 import '../../../../core/services/university_admin_service.dart';
 import '../../shared/empty_state.dart';
 import '../../shared/no_department_notice.dart';
@@ -48,6 +51,8 @@ class _MentorManagementPageState extends State<MentorManagementPage> {
                 ],
               ),
               if (RbacService().can('mentors', RbacAction.create) && !UniversityAdminService().isMissingDepartment)
+                Wrap(spacing: 12, runSpacing: 12, children: [
+                const ImportCsvButton(only: ImportKind.employees),
                 ElevatedButton.icon(
                   onPressed: () => showDialog(
                     context: context,
@@ -64,6 +69,7 @@ class _MentorManagementPageState extends State<MentorManagementPage> {
                   icon: const Icon(Icons.person_add_outlined, size: 18),
                   label: const Text('Add Teacher', style: TextStyle(fontWeight: FontWeight.w600)),
                 ),
+                ]),
             ],
           ),
           if (UniversityAdminService().isMissingDepartment) ...[
@@ -81,32 +87,30 @@ class _MentorManagementPageState extends State<MentorManagementPage> {
   }
 
   final _teachersStream = UniversityAdminService().streamMentors();
-  final _studentsStream = UniversityAdminService().streamStudents();
 
-  /// How many students each teacher mentors, from the students' records.
-  Map<String, int> _menteeCounts(QuerySnapshot? students) {
-    final counts = <String, int>{};
-    for (final d in students?.docs ?? const []) {
-      final id = (d.data() as Map<String, dynamic>)['assignedMentorId'] as String?;
-      if (id != null) counts[id] = (counts[id] ?? 0) + 1;
-    }
-    return counts;
-  }
-
+  /// How many students each teacher mentors, counted on the server (no
+  /// student list is downloaded).
   Widget _buildMentorTable() {
     return StreamBuilder<QuerySnapshot>(
-      stream: _studentsStream,
-      builder: (context, studentSnap) => _buildMentorTableWith(_menteeCounts(studentSnap.data)),
+      stream: _teachersStream,
+      builder: (context, teacherSnap) {
+        if (!teacherSnap.hasData && !teacherSnap.hasError) return const SkeletonTable();
+        return FutureBuilder<Map<String, int>>(
+          future: UniversityAdminService().menteeCounts([for (final d in teacherSnap.data?.docs ?? const <QueryDocumentSnapshot>[]) d.id]),
+          builder: (context, counts) =>
+              !counts.hasData && !counts.hasError ? const SkeletonTable() : _buildMentorTableWith(counts.data ?? const {}),
+        );
+      },
     );
   }
 
   Widget _buildMentorTableWith(Map<String, int> menteeCounts) {
     return Container(
       width: double.infinity,
-      padding: const EdgeInsets.all(24),
+      padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
         color: AppColors.inputBackground,
-        borderRadius: BorderRadius.circular(20),
+        borderRadius: BorderRadius.circular(14),
         border: Border.all(color: AppColors.containerBorder),
       ),
       child: Column(
@@ -118,10 +122,7 @@ class _MentorManagementPageState extends State<MentorManagementPage> {
             stream: _teachersStream,
             builder: (context, snapshot) {
               if (snapshot.connectionState == ConnectionState.waiting) {
-                return const Center(child: Padding(
-                  padding: EdgeInsets.all(32.0),
-                  child: CircularProgressIndicator(),
-                ));
+                return const SkeletonTable();
               }
               if (snapshot.hasError) {
                 return Center(child: Text('Error loading mentors: ${snapshot.error}', style: const TextStyle(color: Colors.red)));

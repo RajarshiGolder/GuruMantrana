@@ -1,6 +1,7 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/foundation.dart';
 import '../session/app_session.dart';
+import '../data/live_query_cache.dart';
 
 /// One notification for one user.
 class AppNotification {
@@ -40,6 +41,7 @@ class NotificationType {
   static const assignment = 'assignment';
   static const section = 'section';
   static const grade = 'grade';
+  static const maintenance = 'maintenance';
 }
 
 /// Sends and reads per-user notifications (collection `notifications`).
@@ -86,14 +88,23 @@ class NotificationService {
   }
 
   /// The signed-in user's notifications, newest first (the latest 50).
+  /// Only those 50 are downloaded (index: recipientId + createdAt), and the
+  /// query is shared by every page showing the bell.
   Stream<List<AppNotification>> streamMine() {
     final me = AppSession().userId;
     if (me == null) return Stream.value(const []);
-    return _firestore.collection(collection).where('recipientId', isEqualTo: me).snapshots().map((snap) {
-      final list = snap.docs.map(AppNotification.fromFirestore).toList()
-        ..sort((a, b) => b.createdAt.compareTo(a.createdAt));
-      return list.take(50).toList();
-    });
+    return LiveQueryCache()
+        .share(
+          'notifications|$me',
+          () => _firestore
+              .collection(collection)
+              .where('recipientId', isEqualTo: me)
+              .orderBy('createdAt', descending: true)
+              .limit(50)
+              .snapshots(),
+        )
+        .map((snap) => snap.docs.map(AppNotification.fromFirestore).toList()
+          ..sort((a, b) => b.createdAt.compareTo(a.createdAt)));
   }
 
   Future<void> markRead(String id) async {

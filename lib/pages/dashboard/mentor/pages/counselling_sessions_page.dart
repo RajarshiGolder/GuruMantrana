@@ -4,6 +4,7 @@ import '../../../../core/models/mentoring_models.dart';
 import '../../../../core/services/mentoring_service.dart';
 import '../../shared/mentoring_widgets.dart';
 import '../../shared/mentoring_lists.dart';
+import '../../shared/list_preset.dart';
 import '../widgets/mentor_actions.dart';
 
 /// Counselling requests sent to the signed-in mentor.
@@ -15,6 +16,7 @@ class CounsellingSessionsPage extends StatefulWidget {
 }
 
 class _CounsellingSessionsPageState extends State<CounsellingSessionsPage> {
+  final _preset = DashboardNav.take('Counselling Sessions');
   final _stream = MentoringService().streamRequests(asMentor: true);
 
   @override
@@ -31,6 +33,7 @@ class _CounsellingSessionsPageState extends State<CounsellingSessionsPage> {
             stream: _stream,
             builder: (context, requests) => filterableRequests(
               requests,
+              preset: _preset,
               builder: (context, shown) {
                 final pending = shown.where((r) => r.isPending).toList();
                 final answered = shown.where((r) => !r.isPending).toList();

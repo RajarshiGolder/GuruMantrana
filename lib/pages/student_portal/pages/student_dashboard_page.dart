@@ -1,6 +1,7 @@
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart';
 import '../../../core/models/attention.dart';
+import '../../../core/models/mentoring_score.dart';
 import '../../../../core/constants/app_colors.dart';
 import '../../dashboard/shared/summary_stat_card.dart';
 import '../../../core/models/mentoring_models.dart';
@@ -22,12 +23,10 @@ class StudentDashboardPage extends StatelessWidget {
   Widget build(BuildContext context) {
     // Demo logins have no student record, so there is nothing to load.
     if (!StudentPortalScope.of(context).isLive) return _buildDashboard(context, const [], const []);
-    return LiveList<MentoringMeeting>(
-      stream: MentoringService().streamMeetings(),
-      builder: (context, meetings) => LiveList<CounsellingRequest>(
-        stream: MentoringService().streamRequests(),
-        builder: (context, requests) => _buildDashboard(context, meetings, requests),
-      ),
+    return LivePair<MentoringMeeting, CounsellingRequest>(
+      first: MentoringService().streamMeetings(),
+      second: MentoringService().streamRequests(),
+      builder: _buildDashboard,
     );
   }
 
@@ -51,14 +50,14 @@ class StudentDashboardPage extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  serious ? 'Your marks need serious attention' : 'You are in the warning zone',
+                  serious ? 'Your marks are in the serious risk zone' : 'You are in the ${AttentionLevel.categoryName(attention.level).toLowerCase()} zone',
                   style: TextStyle(fontWeight: FontWeight.w700, fontSize: 15, color: AttentionLevel.color(attention.level)),
                 ),
                 const SizedBox(height: 4),
                 Text(
                   serious
-                      ? 'Below 40% in some assessments. Your mentor has been asked to counsel you; please meet them soon.'
-                      : 'Below 60% in some assessments. Talk to your teacher or mentor about how to improve.',
+                      ? 'Some assessment marks are in the serious risk zone. Your mentor has been asked to counsel you; please meet them soon.'
+                      : 'Some assessment marks are below your department\'s safe level. Talk to your teacher or mentor about how to improve.',
                   style: const TextStyle(fontSize: 13, height: 1.4),
                 ),
                 const SizedBox(height: 6),
@@ -91,18 +90,16 @@ class StudentDashboardPage extends StatelessWidget {
           LayoutBuilder(
             builder: (context, constraints) {
               int crossAxisCount = constraints.maxWidth >= 1024 ? 4 : (constraints.maxWidth >= 600 ? 2 : 1);
-              return GridView.count(
-                crossAxisCount: crossAxisCount,
-                shrinkWrap: true,
-                physics: const NeverScrollableScrollPhysics(),
-                crossAxisSpacing: 16.0,
-                mainAxisSpacing: 16.0,
-                childAspectRatio: 1.8,
+              return GridView(
+  gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(crossAxisCount: crossAxisCount, crossAxisSpacing: 12, mainAxisSpacing: 12, mainAxisExtent: SummaryStatCard.height),
+  shrinkWrap: true,
+  physics: const NeverScrollableScrollPhysics(),
                 children: [
-                  SummaryStatCard(title: 'Assigned Mentor', value: profile.assignedMentorName, icon: Icons.school_outlined),
-                  SummaryStatCard(title: 'Upcoming Meetings', value: '${upcomingMeetings.length}', icon: Icons.event_outlined),
-                  SummaryStatCard(title: 'Counselling Requests', value: '${requests.length}', icon: Icons.question_answer_outlined),
-                  SummaryStatCard(title: 'Agreed Follow-ups', value: '$followUps', icon: Icons.pending_actions_outlined),
+                  SummaryStatCard(title: 'Mentoring Score', value: '${MentoringScore.format(profile.mentoringScore)} • ${MentoringScore.band(profile.mentoringScore)}', icon: Icons.stars_outlined, onTap: () => onNavigate(1)),
+                  SummaryStatCard(title: 'Assigned Mentor', value: profile.assignedMentorName, icon: Icons.school_outlined, onTap: () => onNavigate(2)),
+                  SummaryStatCard(title: 'Upcoming Meetings', value: '${upcomingMeetings.length}', icon: Icons.event_outlined, onTap: () => onNavigate(3)),
+                  SummaryStatCard(title: 'Counselling Requests', value: '${requests.length}', icon: Icons.question_answer_outlined, onTap: () => onNavigate(4)),
+                  SummaryStatCard(title: 'Agreed Follow-ups', value: '$followUps', icon: Icons.pending_actions_outlined, onTap: () => onNavigate(3)),
                 ],
               );
             },
@@ -208,10 +205,10 @@ class StudentDashboardPage extends StatelessWidget {
   // --- Academic Summary Card ---
   Widget _buildAcademicSummaryCard(BuildContext context, StudentPortalProfile profile) {
     return Container(
-      padding: const EdgeInsets.all(24),
+      padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
         color: AppColors.inputBackground,
-        borderRadius: BorderRadius.circular(20),
+        borderRadius: BorderRadius.circular(14),
         border: Border.all(color: AppColors.containerBorder),
       ),
       child: Column(
@@ -220,7 +217,7 @@ class StudentDashboardPage extends StatelessWidget {
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              const Text('Academic Overview', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w600, color: AppColors.textPrimary)),
+              Flexible(child: Text('Academic Overview', style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w600, color: AppColors.textPrimary), overflow: TextOverflow.ellipsis)),
               TextButton(
                 onPressed: () => onNavigate(1),
                 child: const Text('View Full Report'),
@@ -264,10 +261,10 @@ class StudentDashboardPage extends StatelessWidget {
   // --- Upcoming Meetings Card ---
   Widget _buildUpcomingMeetingsCard(BuildContext context, List<MentoringMeeting> upcoming) {
     return Container(
-      padding: const EdgeInsets.all(24),
+      padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
         color: AppColors.inputBackground,
-        borderRadius: BorderRadius.circular(20),
+        borderRadius: BorderRadius.circular(14),
         border: Border.all(color: AppColors.containerBorder),
       ),
       child: Column(
@@ -276,7 +273,7 @@ class StudentDashboardPage extends StatelessWidget {
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              const Text('Upcoming Meetings', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w600, color: AppColors.textPrimary)),
+              Flexible(child: Text('Upcoming Meetings', style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w600, color: AppColors.textPrimary), overflow: TextOverflow.ellipsis)),
               TextButton(
                 onPressed: () => onNavigate(3),
                 child: const Text('View All'),
@@ -335,10 +332,10 @@ class StudentDashboardPage extends StatelessWidget {
   // --- Mentor Card ---
   Widget _buildMentorCard(BuildContext context, StudentPortalProfile profile) {
     return Container(
-      padding: const EdgeInsets.all(24),
+      padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
         color: AppColors.inputBackground,
-        borderRadius: BorderRadius.circular(20),
+        borderRadius: BorderRadius.circular(14),
         border: Border.all(color: AppColors.containerBorder),
       ),
       child: Column(
@@ -347,7 +344,7 @@ class StudentDashboardPage extends StatelessWidget {
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              const Text('Assigned Mentor', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w600, color: AppColors.textPrimary)),
+              Flexible(child: Text('Assigned Mentor', style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w600, color: AppColors.textPrimary), overflow: TextOverflow.ellipsis)),
               TextButton(
                 onPressed: () => onNavigate(2),
                 child: const Text('Details'),
@@ -383,10 +380,10 @@ class StudentDashboardPage extends StatelessWidget {
   // --- Pending Counselling Card ---
   Widget _buildPendingCounsellingCard(BuildContext context, List<CounsellingRequest> requests) {
     return Container(
-      padding: const EdgeInsets.all(24),
+      padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
         color: AppColors.inputBackground,
-        borderRadius: BorderRadius.circular(20),
+        borderRadius: BorderRadius.circular(14),
         border: Border.all(color: AppColors.containerBorder),
       ),
       child: Column(
@@ -395,7 +392,7 @@ class StudentDashboardPage extends StatelessWidget {
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              const Text('Counselling Requests', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w600, color: AppColors.textPrimary)),
+              Flexible(child: Text('Counselling Requests', style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w600, color: AppColors.textPrimary), overflow: TextOverflow.ellipsis)),
               TextButton(
                 onPressed: () => onNavigate(4),
                 child: const Text('View All'),

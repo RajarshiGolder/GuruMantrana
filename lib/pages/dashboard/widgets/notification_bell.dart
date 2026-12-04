@@ -1,10 +1,13 @@
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart';
+import '../shared/notification_target.dart';
+import '../../../core/widgets/skeleton.dart';
 import '../../../core/constants/app_colors.dart';
 import '../../../core/services/notification_service.dart';
 
 /// The bell in the header: shows the signed-in user's unread count and opens
-/// their notifications. Opening one marks it read.
+/// their notifications. Clicking one marks it read and opens the page where
+/// its work is done.
 class NotificationBell extends StatefulWidget {
   const NotificationBell({super.key});
 
@@ -12,25 +15,24 @@ class NotificationBell extends StatefulWidget {
   State<NotificationBell> createState() => _NotificationBellState();
 }
 
-class _NotificationBellState extends State<NotificationBell> {
-  final _stream = NotificationService().streamMine();
-
-  void _open(BuildContext context) {
-    showGeneralDialog(
+/// Opens the notification list (the bell, and the dashboard's card).
+void showNotificationPanel(BuildContext context) => showGeneralDialog(
       context: context,
       barrierDismissible: true,
       barrierLabel: 'Dismiss',
       barrierColor: Colors.transparent,
       transitionDuration: const Duration(milliseconds: 200),
-      pageBuilder: (dialogContext, animation, secondaryAnimation) => Align(
+      pageBuilder: (dialogContext, animation, secondaryAnimation) => const Align(
         alignment: Alignment.topRight,
         child: Padding(
-          padding: const EdgeInsets.only(top: 72, right: 24, left: 16),
-          child: const Material(color: Colors.transparent, child: _NotificationPanel()),
+          padding: EdgeInsets.only(top: 72, right: 24, left: 16),
+          child: Material(color: Colors.transparent, child: _NotificationPanel()),
         ),
       ),
     );
-  }
+
+class _NotificationBellState extends State<NotificationBell> {
+  final _stream = NotificationService().streamMine();
 
   @override
   Widget build(BuildContext context) {
@@ -40,7 +42,7 @@ class _NotificationBellState extends State<NotificationBell> {
         final unread = (snapshot.data ?? const []).where((n) => n.isUnread).length;
         return IconButton(
           tooltip: unread == 0 ? 'Notifications' : '$unread unread notification${unread == 1 ? '' : 's'}',
-          onPressed: () => _open(context),
+          onPressed: () => showNotificationPanel(context),
           icon: Stack(
             clipBehavior: Clip.none,
             children: [
@@ -119,7 +121,7 @@ class _NotificationPanelState extends State<_NotificationPanel> {
               if (snapshot.hasError)
                 Padding(padding: const EdgeInsets.all(16), child: Text('Could not load notifications: ${snapshot.error}', style: const TextStyle(color: Colors.red)))
               else if (!snapshot.hasData)
-                const Padding(padding: EdgeInsets.all(24), child: Center(child: CircularProgressIndicator()))
+                const Padding(padding: EdgeInsets.all(16), child: SkeletonList(rows: 3, cards: false))
               else if (items.isEmpty)
                 const Padding(
                   padding: EdgeInsets.all(24),
@@ -152,6 +154,7 @@ class _NotificationTile extends StatelessWidget {
         NotificationType.assignment => Icons.assignment_ind_outlined,
         NotificationType.section => Icons.menu_book_outlined,
         NotificationType.grade => Icons.grade_outlined,
+        NotificationType.maintenance => Icons.build_circle_outlined,
         _ => Icons.notifications_none_rounded,
       };
 
@@ -167,7 +170,12 @@ class _NotificationTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return InkWell(
-      onTap: item.isUnread ? () => NotificationService().markRead(item.id) : null,
+      onTap: () {
+        if (item.isUnread) NotificationService().markRead(item.id).ignore();
+        final open = NotificationTarget.action(item);
+        Navigator.of(context).pop();
+        open?.call();
+      },
       child: Container(
         color: item.isUnread ? AppColors.accent.withValues(alpha: 0.08) : null,
         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
@@ -193,6 +201,10 @@ class _NotificationTile extends StatelessWidget {
                 padding: EdgeInsets.only(top: 4, left: 8),
                 child: CircleAvatar(radius: 4, backgroundColor: AppColors.accent),
               ),
+            const Padding(
+              padding: EdgeInsets.only(left: 4),
+              child: Icon(Icons.chevron_right, size: 18, color: AppColors.textSecondary),
+            ),
           ],
         ),
       ),

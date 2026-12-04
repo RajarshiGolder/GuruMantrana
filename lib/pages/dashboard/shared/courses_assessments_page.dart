@@ -1,5 +1,8 @@
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart';
+import '../../../core/widgets/notice.dart';
+import '../../../core/forms/input_checks.dart';
+import '../../../core/widgets/skeleton.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import '../../../core/auth/rbac_models.dart';
 import '../../../core/auth/rbac_service.dart';
@@ -90,7 +93,12 @@ class _CoursesAssessmentsPageState extends State<CoursesAssessmentsPage> {
           ),
           const SizedBox(height: 24),
           if (_department == null)
-            const Text('Add a department first in Academic Management.', style: TextStyle(color: AppColors.textSecondary))
+            StreamBuilder<QuerySnapshot>(
+              stream: _departments,
+              builder: (context, snap) => snap.hasError || (snap.hasData && snap.data!.docs.isEmpty)
+                  ? const Text('Add a department first in Academic Management.', style: TextStyle(color: AppColors.textSecondary))
+                  : const SkeletonList(),
+            )
           else if (_tab == 0)
             _CourseList(key: ValueKey('c$_department'), departmentId: _department!, canEdit: _can(RbacAction.edit), canDelete: _can(RbacAction.delete))
           else
@@ -165,19 +173,19 @@ class _CoursesAssessmentsPageState extends State<CoursesAssessmentsPage> {
               onPressed: busy
                   ? null
                   : () async {
-                      setLocal(() => busy = true);
-                      try {
+                      if (warnFirst(dialogContext, [Check.text(name.text, 'Name', max: 60)])) return;
+                      await runDialogAction(
+                        dialogContext,
+                        setBusy: (v) => setLocal(() => busy = v),
+                        success: existing == null ? 'Assessment type added.' : 'Assessment type updated.',
+                        action: () async {
                         if (existing == null) {
                           await AssessmentService().createType(departmentId: _department!, name: name.text, appliesTo: appliesTo);
                         } else {
                           await AssessmentService().updateType(existing, name: name.text, appliesTo: appliesTo);
                         }
-                        if (dialogContext.mounted) Navigator.pop(dialogContext);
-                        if (mounted) showResult(context, existing == null ? 'Assessment type added.' : 'Assessment type updated.');
-                      } catch (e) {
-                        setLocal(() => busy = false);
-                        if (mounted) showResult(context, errorText(e), error: true);
-                      }
+                        },
+                      );
                     },
               child: Text(existing == null ? 'Add' : 'Save'),
             ),
@@ -206,7 +214,7 @@ class _CourseList extends StatelessWidget {
       stream: AssessmentService().streamCourses(departmentId: departmentId),
       builder: (context, snap) {
         if (snap.hasError) return Text(errorText(snap.error!), style: const TextStyle(color: Colors.red));
-        if (!snap.hasData) return const Center(child: CircularProgressIndicator());
+        if (!snap.hasData) return const SkeletonList();
         final docs = [...snap.data!.docs]..sort((a, b) => '${a.data()['id']}'.compareTo('${b.data()['id']}'));
         if (docs.isEmpty) {
           return Container(
@@ -328,7 +336,7 @@ class _TypeList extends StatelessWidget {
       stream: AssessmentService().streamTypes(departmentId),
       builder: (context, snap) {
         if (snap.hasError) return Text(errorText(snap.error!), style: const TextStyle(color: Colors.red));
-        if (!snap.hasData) return const Center(child: CircularProgressIndicator());
+        if (!snap.hasData) return const SkeletonList();
         final allTypes = snap.data!;
         if (allTypes.isEmpty) {
           return Container(

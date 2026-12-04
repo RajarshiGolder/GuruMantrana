@@ -1,5 +1,7 @@
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart';
+import '../../../core/widgets/notice.dart';
+import '../../../core/forms/input_checks.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import '../../../core/constants/app_colors.dart';
 import '../../../core/models/assessment_models.dart';
@@ -124,8 +126,17 @@ class _CourseDialogState extends State<_CourseDialog> {
       ]);
 
   Future<void> _save(Map<String, AssessmentType> types) async {
-    if (_department == null) {
-      showResult(context, 'Choose a department.', error: true);
+    if (warnFirst(context, [
+      Check.code(_code.text, label: 'Course ID'),
+      Check.text(_name.text, 'Course name', max: 120),
+      _department == null ? 'Department is required.' : null,
+      for (final l in _lines) ...[
+        l.key == null ? 'Choose an assessment for every row.' : null,
+        Check.number(l.marks.text, label: 'Marks', required: true, min: 0, max: 100),
+        Check.number(l.items.text, label: 'Items', min: 1, whole: true),
+        Check.number(l.outOf.text, label: 'Each out of', min: 0),
+      ],
+    ])) {
       return;
     }
     setState(() => _busy = true);
@@ -182,7 +193,7 @@ class _CourseDialogState extends State<_CourseDialog> {
                       final docs = snap.data?.docs ?? const [];
                       return DropdownButtonFormField<String>(
                         initialValue: docs.any((d) => d.id == _department) ? _department : null,
-                        decoration: mentoringInput('Department'),
+                        decoration: mentoringInput(snap.hasData ? 'Department' : 'Loading departments...'),
                         items: [
                           for (final d in docs)
                             DropdownMenuItem(value: d.id, child: Text('${(d.data() as Map)['name'] ?? d.id}')),
@@ -335,6 +346,7 @@ class _CourseDialogState extends State<_CourseDialog> {
   Widget _numField(TextEditingController c, String hint, {bool integer = false}) => TextField(
         controller: c,
         keyboardType: TextInputType.numberWithOptions(decimal: !integer),
+        inputFormatters: integer ? Typing.digits : Typing.decimal,
         decoration: mentoringInput(hint).copyWith(labelText: hint, hintText: hint == 'Each out of' ? 'same as marks' : null),
         onChanged: (_) => setState(() {}),
       );

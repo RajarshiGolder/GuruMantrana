@@ -1,8 +1,10 @@
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart';
+import '../../core/widgets/app_logo.dart';
 import '../../core/constants/app_colors.dart';
 import '../../core/widgets/geometric_background.dart';
 import 'services/guardian_guest_service.dart';
+import '../../core/services/guardian_card_service.dart';
 import 'guardian_guest_profile_page.dart';
 
 class GuardianGuestSearchPage extends StatefulWidget {
@@ -15,13 +17,14 @@ class GuardianGuestSearchPage extends StatefulWidget {
 class _GuardianGuestSearchPageState extends State<GuardianGuestSearchPage> {
   final _formKey = GlobalKey<FormState>();
   final _studentIdController = TextEditingController();
-  DateTime? _selectedDob;
+  final _codeController = TextEditingController();
+  bool _showCode = false;
 
   bool _isLoading = false;
   String? _errorMessage;
 
   // After repeated wrong details, searching pauses for a while to slow down
-  // guessing of dates of birth.
+  // guessing (the access code itself already makes guessing hopeless).
   static const _maxAttempts = 5;
   static const _lockDuration = Duration(minutes: 1);
   int _failedAttempts = 0;
@@ -41,11 +44,6 @@ class _GuardianGuestSearchPageState extends State<GuardianGuestSearchPage> {
       return;
     }
 
-    if (_selectedDob == null) {
-      setState(() => _errorMessage = 'Please select a Date of Birth.');
-      return;
-    }
-
     if (!(_formKey.currentState?.validate() ?? false)) return;
 
     setState(() {
@@ -56,7 +54,7 @@ class _GuardianGuestSearchPageState extends State<GuardianGuestSearchPage> {
     try {
       final result = await GuardianGuestService.verifyAndFetchProfile(
         studentId: _studentIdController.text,
-        dateOfBirth: _selectedDob!,
+        accessCode: _codeController.text,
       );
       if (!mounted) return;
       setState(() => _isLoading = false);
@@ -78,7 +76,7 @@ class _GuardianGuestSearchPageState extends State<GuardianGuestSearchPage> {
           _lockedUntil = DateTime.now().add(_lockDuration);
           _errorMessage = 'Too many unsuccessful attempts. Please wait a minute and try again.';
         } else {
-          _errorMessage = "We couldn't verify the student information. Please check the Student ID and date of birth.";
+          _errorMessage = "We couldn't verify the student information. Please check the Student ID and the guardian access code.";
         }
       });
     } on GuardianAccessException catch (e) {
@@ -120,8 +118,10 @@ class _GuardianGuestSearchPageState extends State<GuardianGuestSearchPage> {
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
                         // Branding Header
+                        const Center(child: AppLogo(size: 110)),
+                        const SizedBox(height: 12),
                         const Text(
-                          'Mantrana',
+                          'Guru Mantrana',
                           textAlign: TextAlign.center,
                           style: TextStyle(
                             fontSize: 22,
@@ -140,7 +140,7 @@ class _GuardianGuestSearchPageState extends State<GuardianGuestSearchPage> {
                         ),
                         const SizedBox(height: 8),
                         const Text(
-                          'Enter your student\'s details to view their academic performance and mentoring progress.',
+                          'Enter the Student ID and the guardian access code from the university to see the student\'s progress.',
                           textAlign: TextAlign.center,
                           style: TextStyle(fontSize: 13, color: AppColors.textSecondary, height: 1.4),
                         ),
@@ -177,48 +177,38 @@ class _GuardianGuestSearchPageState extends State<GuardianGuestSearchPage> {
                         TextFormField(
                           controller: _studentIdController,
                           decoration: const InputDecoration(
-                            hintText: 'e.g. STU-2024-001',
+                            hintText: 'e.g. 0242310005101001',
                           ),
                           validator: (v) => v == null || v.trim().isEmpty ? 'Student ID is required' : null,
                         ),
                         const SizedBox(height: 20),
 
-                        // Date of Birth Selector
-                        const Text('Date of Birth *', style: TextStyle(fontWeight: FontWeight.w600, fontSize: 13)),
+                        // Guardian access code (given by the university)
+                        const Text('Guardian Access Code *', style: TextStyle(fontWeight: FontWeight.w600, fontSize: 13)),
                         const SizedBox(height: 8),
-                        InkWell(
-                          onTap: () async {
-                            final picked = await showDatePicker(
-                              context: context,
-                              initialDate: _selectedDob ?? DateTime(2004, 5, 15),
-                              firstDate: DateTime(1950),
-                              lastDate: DateTime.now(),
-                            );
-                            if (picked != null) setState(() => _selectedDob = picked);
-                          },
-                          child: Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
-                            decoration: BoxDecoration(
-                              border: Border.all(color: AppColors.border),
-                              borderRadius: BorderRadius.circular(12),
-                              color: AppColors.inputBackground,
-                            ),
-                            child: Row(
-                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                              children: [
-                                Text(
-                                  _selectedDob != null
-                                      ? '${_selectedDob!.day}/${_selectedDob!.month}/${_selectedDob!.year}'
-                                      : 'Select Date of Birth',
-                                  style: TextStyle(
-                                    fontSize: 14,
-                                    color: _selectedDob != null ? AppColors.textPrimary : AppColors.textSecondary,
-                                  ),
-                                ),
-                                const Icon(Icons.calendar_today_outlined, size: 18, color: AppColors.textSecondary),
-                              ],
+                        TextFormField(
+                          controller: _codeController,
+                          obscureText: !_showCode,
+                          autocorrect: false,
+                          enableSuggestions: false,
+                          textCapitalization: TextCapitalization.characters,
+                          onFieldSubmitted: (_) => _handleSearch(),
+                          decoration: InputDecoration(
+                            hintText: 'e.g. K7QM-4XPA',
+                            suffixIcon: IconButton(
+                              tooltip: _showCode ? 'Hide code' : 'Show code',
+                              icon: Icon(_showCode ? Icons.visibility_off_outlined : Icons.visibility_outlined, size: 20),
+                              onPressed: () => setState(() => _showCode = !_showCode),
                             ),
                           ),
+                          validator: (v) => GuardianCardService.normalizeCode(v ?? '').length != GuardianCardService.codeLength
+                              ? 'Enter the ${GuardianCardService.codeLength}-character code from the university'
+                              : null,
+                        ),
+                        const SizedBox(height: 6),
+                        const Text(
+                          'Don\'t have it? Ask the student\'s mentor or the department office.',
+                          style: TextStyle(fontSize: 11, color: AppColors.textSecondary),
                         ),
                         const SizedBox(height: 28),
 

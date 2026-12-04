@@ -1,5 +1,6 @@
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart';
+import '../../../../core/widgets/skeleton.dart';
 import '../../shared/filterable_list.dart';
 import '../../../../core/models/attention.dart';
 import '../../shared/password_dialogs.dart';
@@ -8,14 +9,48 @@ import '../../../../core/constants/app_colors.dart';
 import '../../../../core/services/university_admin_service.dart';
 import '../../shared/admin_page_header.dart';
 import '../../shared/summary_stat_card.dart';
+import '../../shared/list_preset.dart';
 import '../../shared/empty_state.dart';
 import '../../../../core/auth/rbac_models.dart';
 import '../../../../core/auth/rbac_service.dart';
 import 'widgets/add_user_dialog.dart';
 import 'widgets/add_student_dialog.dart';
+import 'widgets/student_archive_actions.dart';
+import '../../shared/bulk_import_dialog.dart';
+import '../../shared/student_data_table.dart';
+import '../../shared/student_pager.dart';
+import '../../../../core/models/student_counts.dart';
+import '../../../../core/models/student_figures.dart';
+import '../../../../core/models/mentoring_score.dart';
 
-class UserManagementPage extends StatelessWidget {
+class UserManagementPage extends StatefulWidget {
   const UserManagementPage({super.key});
+
+  @override
+  State<UserManagementPage> createState() => _UserManagementPageState();
+}
+
+class _UserManagementPageState extends State<UserManagementPage> {
+  /// Set by a tapped card here, or on the dashboard (which opens the
+  /// student table).
+  ListPreset? _studentPreset = DashboardNav.take('User Management');
+  ListPreset? _employeePreset;
+  late int _tab = _studentPreset == null ? 0 : 2;
+
+  /// A new number remakes the tabs, so a tapped card can switch tabs.
+  int _tabVersion = 0;
+
+  void _showEmployees(Map<String, String> filters) => setState(() {
+        _employeePreset = ListPreset(filters);
+        _tab = 0;
+        _tabVersion++;
+      });
+
+  void _showStudents(Map<String, String> filters) => setState(() {
+        _studentPreset = ListPreset(filters);
+        _tab = 2;
+        _tabVersion++;
+      });
 
   void _showAddUserDialog(BuildContext context) {
     showDialog(
@@ -91,6 +126,10 @@ class UserManagementPage extends StatelessWidget {
                         ),
                       ],
                     ),
+                    if (canAddStudent || canAddUser) ...[
+                      const SizedBox(height: 8),
+                      const SizedBox(width: double.infinity, child: ImportCsvButton()),
+                    ],
                     const SizedBox(height: 24),
                   ],
                 );
@@ -108,6 +147,7 @@ class UserManagementPage extends StatelessWidget {
                   ),
                   Row(
                     children: [
+                      if (canAddStudent || canAddUser) ...[const ImportCsvButton(), const SizedBox(width: 12)],
                       if (canAddStudent) OutlinedButton.icon(
                         onPressed: () => _showAddStudentDialog(context),
                         style: OutlinedButton.styleFrom(
@@ -146,26 +186,24 @@ class UserManagementPage extends StatelessWidget {
               int mentorCount = empSnapshot.hasData ? empSnapshot.data!.docs.where((d) => (d.data() as Map<String, dynamic>)['roleId'] == RbacService.mentorId).length : 0;
               int coordCount = empSnapshot.hasData ? empSnapshot.data!.docs.where((d) => (d.data() as Map<String, dynamic>)['role'] == 'Department Coordinator').length : 0;
               
-              return StreamBuilder<QuerySnapshot>(
-                stream: UniversityAdminService().streamStudents(),
+              // Counted on the server, not by loading every student.
+              return FutureBuilder<StudentCounts?>(
+                future: UniversityAdminService().studentCounts(),
                 builder: (context, stdSnapshot) {
-                  int stdCount = stdSnapshot.hasData ? stdSnapshot.data!.docs.length : 0;
+                  final stdCount = stdSnapshot.data?.total;
 
                   return LayoutBuilder(
                     builder: (context, constraints) {
                       int crossAxisCount = constraints.maxWidth >= 1024 ? 4 : (constraints.maxWidth >= 600 ? 2 : 1);
-                      return GridView.count(
-                        crossAxisCount: crossAxisCount,
-                        shrinkWrap: true,
-                        physics: const NeverScrollableScrollPhysics(),
-                        crossAxisSpacing: 16.0,
-                        mainAxisSpacing: 16.0,
-                        childAspectRatio: 2.0,
+                      return GridView(
+  gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(crossAxisCount: crossAxisCount, crossAxisSpacing: 12, mainAxisSpacing: 12, mainAxisExtent: SummaryStatCard.height),
+  shrinkWrap: true,
+  physics: const NeverScrollableScrollPhysics(),
                         children: [
-                          SummaryStatCard(title: 'Total Employees', value: empCount.toString(), icon: Icons.person_outline),
-                          SummaryStatCard(title: 'Total Mentors', value: mentorCount.toString(), icon: Icons.people_outline),
-                          SummaryStatCard(title: 'Total Dept Coordinators', value: coordCount.toString(), icon: Icons.admin_panel_settings_outlined),
-                          SummaryStatCard(title: 'Total Students', value: stdCount.toString(), icon: Icons.school_outlined),
+                          SummaryStatCard(title: 'Total Employees', value: SummaryStatCard.of(empSnapshot, '$empCount'), icon: Icons.person_outline, onTap: () => _showEmployees({})),
+                          SummaryStatCard(title: 'Total Mentors', value: SummaryStatCard.of(empSnapshot, '$mentorCount'), icon: Icons.people_outline, onTap: () => _showEmployees({'Role': 'Teacher'})),
+                          SummaryStatCard(title: 'Total Dept Coordinators', value: SummaryStatCard.of(empSnapshot, '$coordCount'), icon: Icons.admin_panel_settings_outlined, onTap: () => _showEmployees({'Role': 'Department Coordinator'})),
+                          SummaryStatCard(title: 'Total Students', value: stdCount != null ? '$stdCount' : stdSnapshot.connectionState == ConnectionState.done ? '—' : SummaryStatCard.loading, icon: Icons.school_outlined, onTap: () => _showStudents({})),
                         ],
                       );
                     },
@@ -177,7 +215,9 @@ class UserManagementPage extends StatelessWidget {
           const SizedBox(height: 32),
           
           DefaultTabController(
-            length: 2,
+            key: ValueKey(_tabVersion),
+            initialIndex: _tab,
+            length: 4,
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
@@ -195,17 +235,33 @@ class UserManagementPage extends StatelessWidget {
                     tabs: [
                       Tab(text: 'University Employees'),
                       Tab(text: 'Enrolled Students'),
+                      Tab(text: 'Student Data Table'),
+                      Tab(text: 'Archived Students'),
                     ],
                   ),
                 ),
                 const SizedBox(height: 24),
-                
+
                 SizedBox(
                   height: 600, // Fixed height or expanded based on parent
                   child: TabBarView(
                     children: [
                       _buildEmployeeTable(context),
                       _buildStudentTable(context),
+                      // Every student detail at once, sortable and filterable
+                      // by column; loaded 100 at a time.
+                      SingleChildScrollView(
+                        child: StudentPager(
+                          preset: _studentPreset,
+                          onClearPreset: () => _showStudents({}),
+                          builder: (context, docs, complete) => StudentDataTable(
+                            preset: _studentPreset,
+                            height: 440,
+                            students: [for (final d in docs) MapEntry(d.id, d.data() as Map<String, dynamic>)],
+                          ),
+                        ),
+                      ),
+                      _buildStudentTable(context, archived: true),
                     ],
                   ),
                 ),
@@ -224,7 +280,7 @@ class UserManagementPage extends StatelessWidget {
       stream: UniversityAdminService().streamEmployees(),
       builder: (context, snapshot) {
         if (snapshot.connectionState == ConnectionState.waiting) {
-          return const Center(child: CircularProgressIndicator());
+          return const SkeletonTable();
         }
         if (snapshot.hasError) {
           return Center(child: Text('Error: ${snapshot.error}', style: const TextStyle(color: Colors.red)));
@@ -239,6 +295,7 @@ class UserManagementPage extends StatelessWidget {
         }
 
         return FilterableList<QueryDocumentSnapshot>(
+          preset: _employeePreset,
           fillHeight: true,
           items: docs,
           searchHint: 'Search name, email, employee ID',
@@ -250,11 +307,15 @@ class UserManagementPage extends StatelessWidget {
             ListFilter('Department', (d) => '${(d.data() as Map)['department'] ?? ''}'),
             ListFilter('Role', (d) => '${(d.data() as Map)['role'] ?? ''}'),
             ListFilter('Employment status', (d) => '${(d.data() as Map)['employmentStatus'] ?? 'Unknown'}'),
+            ListFilter('Designation', (d) => '${(d.data() as Map)['designation'] ?? ''}'),
           ],
           sorts: [
             ListSort('Name', (d) => (d.data() as Map)['fullName'] as String?),
+            ListSort('Employee ID', (d) => (d.data() as Map)['employeeId'] as String?),
             ListSort('Department', (d) => (d.data() as Map)['department'] as String?),
+            ListSort('Role', (d) => (d.data() as Map)['role'] as String?),
             ListSort('Designation', (d) => (d.data() as Map)['designation'] as String?),
+            ListSort('Employment status', (d) => (d.data() as Map)['employmentStatus'] as String?),
             ListSort('Joining date', (d) => ((d.data() as Map)['joiningDate'] as Timestamp?)?.toDate()),
           ],
           builder: (context, docs) => 
@@ -377,27 +438,44 @@ LayoutBuilder(
     );
   }
 
-  Widget _buildStudentTable(BuildContext context) {
+  Widget _buildStudentTable(BuildContext context, {bool archived = false}) {
+    final rbac = RbacService();
+    final canEdit = rbac.can('students', RbacAction.edit);
+    final canArchive = rbac.can('students', RbacAction.delete);
+
+    // Enrolled students: loaded 100 at a time (search finds anyone).
+    if (!archived) {
+      return SingleChildScrollView(
+        child: StudentPager(builder: (context, docs, complete) => _studentList(context, docs, archived: false, canEdit: canEdit, canArchive: canArchive)),
+      );
+    }
+    // Archived students are few: all of them.
     return StreamBuilder<QuerySnapshot>(
-      stream: UniversityAdminService().streamStudents(),
+      stream: UniversityAdminService().streamStudents(archived: true),
       builder: (context, snapshot) {
         if (snapshot.connectionState == ConnectionState.waiting) {
-          return const Center(child: CircularProgressIndicator());
+          return const SkeletonTable();
         }
         if (snapshot.hasError) {
           return Center(child: Text('Error: ${snapshot.error}', style: const TextStyle(color: Colors.red)));
         }
-        
-        final docs = snapshot.data?.docs ?? [];
+        return SingleChildScrollView(
+          child: _studentList(context, snapshot.data?.docs ?? [], archived: true, canEdit: canEdit, canArchive: canArchive),
+        );
+      },
+    );
+  }
+
+  Widget _studentList(BuildContext context, List<QueryDocumentSnapshot> docs,
+      {required bool archived, required bool canEdit, required bool canArchive}) {
         if (docs.isEmpty) {
-          return const EmptyState(
-            icon: Icons.school_outlined,
-            message: 'No student records found.',
+          return EmptyState(
+            icon: archived ? Icons.inventory_2_outlined : Icons.school_outlined,
+            message: archived ? 'No archived students. Archived records appear here and can be restored.' : 'No student records found.',
           );
         }
 
         return FilterableList<QueryDocumentSnapshot>(
-          fillHeight: true,
           items: docs,
           searchHint: 'Search name, student ID, email',
           searchText: (d) {
@@ -408,13 +486,23 @@ LayoutBuilder(
             ListFilter('Department', (d) => '${(d.data() as Map)['department'] ?? ''}'),
             ListFilter('Program', (d) => '${(d.data() as Map)['program'] ?? ''}'),
             ListFilter('Status', (d) => '${(d.data() as Map)['studentStatus'] ?? 'Active'}'),
-            ListFilter('Attention', (d) => AttentionLevel.label(effectiveAttentionLevel(d.data() as Map<String, dynamic>))),
+            ListFilter(PresetKey.risk, (d) => AttentionLevel.label(effectiveAttentionLevel(d.data() as Map<String, dynamic>)), groups: FilterGroups.risk),
+            ListFilter('Semester', (d) => '${(d.data() as Map)['currentSemester'] ?? ''}'),
+            ListFilter('Batch', (d) => '${(d.data() as Map)['batch'] ?? ''}'),
+            ListFilter('Mentor assignment', (d) => (d.data() as Map)['assignedMentorId'] == null ? 'Unassigned' : 'Assigned'),
           ],
           sorts: [
             ListSort('Name', (d) => (d.data() as Map)['fullName'] as String?),
             ListSort('Student ID', (d) => (d.data() as Map)['studentId'] as String?),
             ListSort('Department', (d) => (d.data() as Map)['department'] as String?),
+            ListSort('CGPA (lowest first)', (d) => StudentFigures.cgpa(d.data() as Map<String, dynamic>)),
+            ListSort('Mentoring score (lowest first)', (d) => MentoringScore.of(d.data() as Map<String, dynamic>)),
             ListSort('Attention (worst first)', (d) => AttentionLevel.rank(effectiveAttentionLevel(d.data() as Map<String, dynamic>)), descending: true),
+            ListSort('Fee due (highest first)', (d) => StudentFigures.feeDue(d.data() as Map<String, dynamic>), descending: true),
+            ListSort('Semester', (d) => (d.data() as Map)['currentSemester'] as String?),
+            ListSort('Batch', (d) => (d.data() as Map)['batch'] as String?),
+            ListSort('Program', (d) => (d.data() as Map)['program'] as String?),
+            ListSort('Mentor', (d) => (d.data() as Map)['assignedMentorName'] as String?),
             ListSort('Newest added', (d) => ((d.data() as Map)['createdAt'] as Timestamp?)?.toDate(), descending: true),
           ],
           builder: (context, docs) => 
@@ -498,18 +586,34 @@ LayoutBuilder(
                         DataCell(
                           PopupMenuButton<String>(
                             onSelected: (val) {
-                              if (val == 'delete') {
-                                // Add delete student logic
+                              if (val == 'edit') {
+                                showDialog(
+                                  context: context,
+                                  barrierDismissible: false,
+                                  builder: (_) => AddStudentDialog(docId: doc.id, existing: data),
+                                );
+                              } else if (val == 'archive') {
+                                confirmArchiveStudent(context, doc.id, data);
+                              } else if (val == 'restore') {
+                                restoreStudent(context, doc.id, data);
                               } else if (val == 'password') {
                                 showStudentPasswordDialog(context, data);
                               }
                             },
-                            itemBuilder: (context) => const [
-                              PopupMenuItem(value: 'edit', child: Text('Edit Record', style: TextStyle(fontSize: 13))),
-                              PopupMenuItem(value: 'password', child: Text('Set / Reset Password', style: TextStyle(fontSize: 13))),
-                              PopupMenuDivider(),
-                              PopupMenuItem(value: 'delete', child: Text('Delete Record', style: TextStyle(fontSize: 13, color: Colors.redAccent))),
-                            ],
+                            itemBuilder: (context) => archived
+                                ? [
+                                    if (canEdit)
+                                      const PopupMenuItem(value: 'restore', child: Text('Restore Student', style: TextStyle(fontSize: 13))),
+                                  ]
+                                : [
+                                    if (canEdit)
+                                      const PopupMenuItem(value: 'edit', child: Text('Edit Record', style: TextStyle(fontSize: 13))),
+                                    const PopupMenuItem(value: 'password', child: Text('Set / Reset Password', style: TextStyle(fontSize: 13))),
+                                    if (canArchive) ...[
+                                      const PopupMenuDivider(),
+                                      const PopupMenuItem(value: 'archive', child: Text('Archive Student', style: TextStyle(fontSize: 13, color: Colors.redAccent))),
+                                    ],
+                                  ],
                             icon: const Icon(Icons.more_vert, color: AppColors.textSecondary),
                           ),
                         ),
@@ -522,7 +626,5 @@ LayoutBuilder(
           },
         ),
         );
-      },
-    );
   }
 }

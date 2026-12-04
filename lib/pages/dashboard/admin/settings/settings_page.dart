@@ -1,5 +1,6 @@
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart';
+import '../../../../core/widgets/notice.dart';
 import '../../shared/admin_page_header.dart';
 import '../../../../core/constants/app_colors.dart';
 
@@ -43,9 +44,7 @@ class SettingsPage extends StatelessWidget {
             children: [
               ElevatedButton(
                 onPressed: () {
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    const SnackBar(content: Text('University settings saved successfully.')),
-                  );
+                  showWarning(context, 'This page cannot save yet.');
                 },
                 child: const Text('Save Changes'),
               ),

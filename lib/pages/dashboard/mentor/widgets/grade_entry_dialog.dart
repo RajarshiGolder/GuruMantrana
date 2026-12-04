@@ -1,5 +1,6 @@
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart';
+import '../../../../core/forms/input_checks.dart';
 import '../../../../core/constants/app_colors.dart';
 import '../../../../core/models/section_models.dart';
 import '../../../../core/services/section_service.dart';
@@ -120,6 +121,7 @@ class _GradeEntryDialogState extends State<GradeEntryDialog> {
                           child: TextField(
                             controller: _marks[id],
                             keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                            inputFormatters: Typing.decimal,
                             decoration: mentoringInput('Marks').copyWith(errorText: error),
                           ),
                         ),

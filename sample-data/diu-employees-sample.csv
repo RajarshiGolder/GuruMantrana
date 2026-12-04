@@ -1,0 +1,4 @@
+Full Name,Email,Role,Department,Phone,Password,Employee ID,Designation,Employee Type,Gender,Date of Birth,Joining Date,Present Address
+Test Teacher One,teacher1@diu.mantrana.test,Teacher,CSE,01780000001,,DIU-T-001,Lecturer,Faculty / Teacher,Female,1990-05-01,2026-01-01,Dhaka
+Test Teacher Two,teacher2@diu.mantrana.test,Teacher,CSE,01780000002,,DIU-T-002,Assistant Professor,Faculty / Teacher,Male,1987-09-15,2026-01-01,Dhaka
+Test Coordinator,coordinator@diu.mantrana.test,Department Coordinator,CSE,01780000003,,DIU-C-001,Coordinator,Coordinator,Male,1982-02-20,2026-01-01,Dhaka

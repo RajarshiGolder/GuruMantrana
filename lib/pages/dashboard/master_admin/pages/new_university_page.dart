@@ -1,5 +1,8 @@
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart';
+import '../../shared/phone_field.dart';
+import '../../../../core/widgets/notice.dart';
+import '../../../../core/forms/input_checks.dart';
 import 'package:mantrana/core/auth/auth_service.dart';
 import '../../../../core/constants/app_colors.dart';
 import '../../../../core/services/master_admin_service.dart';
@@ -67,18 +70,16 @@ class _NewUniversityPageState extends State<NewUniversityPage> {
   }
 
   Future<void> _submit() async {
-    if (_formKey.currentState?.validate() ?? false) {
+    if (!(_formKey.currentState?.validate() ?? false)) {
+      showWarning(context, formIncomplete);
+    } else {
       if (_issueDate == null || _expiryDate == null) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Please select an Issue Date and Subscription Duration.')),
-        );
+        showWarning(context, 'Choose the start date and the duration.');
         return;
       }
 
       if (_adminPasswordController.text != _confirmPasswordController.text) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Passwords do not match.')),
-        );
+        showWarning(context, 'Passwords do not match.');
         return;
       }
 
@@ -89,13 +90,13 @@ class _NewUniversityPageState extends State<NewUniversityPage> {
           'universityName': _uniNameController.text.trim(),
           'contactPerson': _contactPersonController.text.trim(),
           'email': _contactEmailController.text.trim(),
-          'phone': _contactPhoneController.text.trim(),
+          'phone': BdPhone.save(_contactPhoneController.text),
           'address': _addressController.text.trim(),
           'issueDate': _issueDate?.toIso8601String(),
           'expiryDate': _expiryDate?.toIso8601String(),
           'adminName': _adminNameController.text.trim(),
           'adminEmail': _adminEmailController.text.trim(),
-          'adminPhone': _adminPhoneController.text.trim(),
+          'adminPhone': BdPhone.save(_adminPhoneController.text),
           'adminPassword': _adminPasswordController.text, // Normally not sent plainly or handled securely
         });
 
@@ -118,13 +119,7 @@ class _NewUniversityPageState extends State<NewUniversityPage> {
         }
       } catch (e) {
         if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-              content: Text('Failed to create tenant: ${e.toString()}'),
-              backgroundColor: Colors.redAccent,
-              behavior: SnackBarBehavior.floating,
-            ),
-          );
+          showProblem(context, 'Failed to create tenant: ${e.toString()}');
         }
       } finally {
         if (mounted) setState(() => _isSubmitting = false);
@@ -156,25 +151,25 @@ class _NewUniversityPageState extends State<NewUniversityPage> {
                       title: '1. University Information',
                       child: Column(
                         children: [
-                          _buildTextField('University Name *', _uniNameController, hint: 'e.g. Mantrana State University'),
+                          _buildTextField('University Name *', _uniNameController, hint: 'e.g. Guru Mantrana State University'),
                           const SizedBox(height: 16),
                           Flex(
                             direction: isWide ? Axis.horizontal : Axis.vertical,
                             children: [
-                              Expanded(flex: isWide ? 1 : 0, child: _buildTextField('Contact Person *', _contactPersonController, hint: 'e.g. Dr. John Doe')),
+                              Expanded(flex: isWide ? 1 : 0, child: _buildTextField('Contact Person *', _contactPersonController, hint: 'e.g. Dr. Kamal Hossain', check: (v) => Check.name(v, label: 'Contact person'))),
                               if (isWide) const SizedBox(width: 16),
                               if (!isWide) const SizedBox(height: 16),
-                              Expanded(flex: isWide ? 1 : 0, child: _buildTextField('Official Email *', _contactEmailController, hint: 'admin@university.edu')),
+                              Expanded(flex: isWide ? 1 : 0, child: _buildTextField('Official Email *', _contactEmailController, hint: 'admin@university.edu', check: Check.email)),
                             ],
                           ),
                           const SizedBox(height: 16),
                           Flex(
                             direction: isWide ? Axis.horizontal : Axis.vertical,
                             children: [
-                              Expanded(flex: isWide ? 1 : 0, child: _buildTextField('Phone Number *', _contactPhoneController, hint: '+1 555-0000')),
+                              Expanded(flex: isWide ? 1 : 0, child: _buildPhone('Phone Number *', _contactPhoneController, required: true)),
                               if (isWide) const SizedBox(width: 16),
                               if (!isWide) const SizedBox(height: 16),
-                              Expanded(flex: isWide ? 1 : 0, child: _buildTextField('Address', _addressController, hint: 'University Campus Address')),
+                              Expanded(flex: isWide ? 1 : 0, child: _buildTextField('Address', _addressController, hint: 'University campus address', check: (v) => Check.text(v, 'Address', required: false))),
                             ],
                           ),
                         ],
@@ -284,14 +279,14 @@ class _NewUniversityPageState extends State<NewUniversityPage> {
                           Flex(
                             direction: isWide ? Axis.horizontal : Axis.vertical,
                             children: [
-                              Expanded(flex: isWide ? 1 : 0, child: _buildTextField('Admin Full Name *', _adminNameController, hint: 'e.g. Jane Doe')),
+                              Expanded(flex: isWide ? 1 : 0, child: _buildTextField('Admin Full Name *', _adminNameController, hint: 'e.g. Ayesha Rahman', check: (v) => Check.name(v, label: 'Admin name'))),
                               if (isWide) const SizedBox(width: 16),
                               if (!isWide) const SizedBox(height: 16),
-                              Expanded(flex: isWide ? 1 : 0, child: _buildTextField('Phone Number *', _adminPhoneController, hint: '+1 555-9999')),
+                              Expanded(flex: isWide ? 1 : 0, child: _buildPhone('Phone Number', _adminPhoneController)),
                             ],
                           ),
                           const SizedBox(height: 16),
-                          _buildTextField('Email Address *', _adminEmailController, hint: 'uadmin@university.edu'),
+                          _buildTextField('Email Address *', _adminEmailController, hint: 'uadmin@university.edu', check: Check.email),
                           const SizedBox(height: 16),
                           Flex(
                             direction: isWide ? Axis.horizontal : Axis.vertical,
@@ -312,7 +307,7 @@ class _NewUniversityPageState extends State<NewUniversityPage> {
                                           onPressed: () => setState(() => _obscurePassword = !_obscurePassword),
                                         ),
                                       ),
-                                      validator: (v) => v == null || v.trim().isEmpty ? 'Required field' : AuthService.passwordProblem(v),
+                                      validator: (v) => v == null || v.trim().isEmpty ? 'Password is required.' : AuthService.passwordProblem(v),
                                     ),
                                   ],
                                 ),
@@ -330,7 +325,7 @@ class _NewUniversityPageState extends State<NewUniversityPage> {
                                       controller: _confirmPasswordController,
                                       obscureText: _obscurePassword,
                                       decoration: _inputDecoration('Re-enter password'),
-                                      validator: (v) => v == null || v.trim().isEmpty ? 'Required field' : null,
+                                      validator: (v) => v == null || v.trim().isEmpty ? 'Confirm the password.' : (v != _adminPasswordController.text ? 'Passwords do not match.' : null),
                                     ),
                                   ],
                                 ),
@@ -374,10 +369,10 @@ class _NewUniversityPageState extends State<NewUniversityPage> {
   Widget _buildSectionContainer({required String title, required Widget child}) {
     return Container(
       width: double.infinity,
-      padding: const EdgeInsets.all(24),
+      padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
         color: AppColors.inputBackground,
-        borderRadius: BorderRadius.circular(20),
+        borderRadius: BorderRadius.circular(14),
         border: Border.all(color: AppColors.containerBorder),
       ),
       child: Column(
@@ -391,7 +386,7 @@ class _NewUniversityPageState extends State<NewUniversityPage> {
     );
   }
 
-  Widget _buildTextField(String label, TextEditingController controller, {String? hint}) {
+  Widget _buildTextField(String label, TextEditingController controller, {String? hint, String? Function(String?)? check}) {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -399,12 +394,22 @@ class _NewUniversityPageState extends State<NewUniversityPage> {
         const SizedBox(height: 8),
         TextFormField(
           controller: controller,
-          decoration: _inputDecoration(hint ?? ''),
-          validator: (v) => v == null || v.trim().isEmpty ? 'Required field' : null,
+          autovalidateMode: AutovalidateMode.onUnfocus,
+          decoration: _inputDecoration(hint ?? '').copyWith(errorMaxLines: 1),
+          validator: check ?? (v) => Check.text(v, label.split(' *').first),
         ),
       ],
     );
   }
+
+  Widget _buildPhone(String label, TextEditingController controller, {bool required = false}) => Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(label, style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
+          const SizedBox(height: 8),
+          PhoneField(controller: controller, required: required, decoration: _inputDecoration('')),
+        ],
+      );
 
   Widget _buildDropdown(String label, List<String> options, String? value, ValueChanged<String?> onChanged) {
     return Column(
@@ -418,7 +423,7 @@ class _NewUniversityPageState extends State<NewUniversityPage> {
           decoration: _inputDecoration('Select $label'),
           items: options.map((o) => DropdownMenuItem(value: o, child: Text(o, style: const TextStyle(fontSize: 14)))).toList(),
           onChanged: onChanged,
-          validator: (v) => v == null ? 'Required field' : null,
+          validator: (v) => v == null ? '${label.split(' *').first} is required.' : null,
         ),
       ],
     );

@@ -1,5 +1,6 @@
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart';
+import '../../core/forms/input_checks.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import '../../core/auth/auth_service.dart';
@@ -63,15 +64,9 @@ class _LoginPageState extends State<LoginPage> {
     String? loginError;
     var signedIn = false;
 
-    // 1. Built-in demo logins (e.g. madmin / madmin).
-    final lowerId = id.toLowerCase();
-    final demoId = lowerId.endsWith('@university.edu') ? lowerId.split('@').first : lowerId;
-    if (SessionService.demoRoles.containsKey(demoId) && pwd == demoId) {
-      await _signInDemo(demoId);
-      SessionService().startDemo(demoId);
-      signedIn = true;
-    } else {
-      // 2. Real accounts: Firebase Authentication, then the user's record.
+    // Accounts sign in with Firebase Authentication, then the user's record.
+    // (The built-in demo logins were removed.)
+    {
       try {
         final account = await _signInAccount(id, pwd);
         if (account != null) {
@@ -105,28 +100,6 @@ class _LoginPageState extends State<LoginPage> {
     Navigator.of(context).pushReplacementNamed(AppRoutes.dashboard);
   }
 
-  /// Demo logins are backed by real Firebase logins with fixed internal
-  /// passwords, created on first use, so the demo works without any real
-  /// email inbox and survives page reloads. If Firebase sign-in is
-  /// unavailable the demo still opens, just without a Firebase session.
-  Future<void> _signInDemo(String demoId) async {
-    final email = SessionService.demoEmail(demoId);
-    final password = SessionService.demoPassword(demoId);
-    try {
-      await AuthService().signIn(email: email, password: password);
-    } on FirebaseAuthException catch (e) {
-      if (!AuthService.isBadCredentials(e)) {
-        debugPrint('Demo sign-in without Firebase session: ${e.code}');
-        return;
-      }
-      try {
-        await AuthService().registerAndSignIn(email: email, password: password);
-      } on FirebaseAuthException catch (e) {
-        debugPrint('Demo sign-in without Firebase session: ${e.code}');
-      }
-    }
-  }
-
   /// Signs a real account in and returns its user record, or null when the
   /// email has no record. Accounts created before Firebase sign-in (with a
   /// stored password) are moved to a Firebase login on their first sign-in,
@@ -138,6 +111,7 @@ class _LoginPageState extends State<LoginPage> {
       final user = await AuthService().signIn(email: email, password: password);
       // The record linked to this login; otherwise one with this email that
       // is not linked to any login yet.
+      final link = AuthService().readLink(user.uid);
       final byUid = await users.where('authUid', isEqualTo: user.uid).limit(1).get();
       QueryDocumentSnapshot<Map<String, dynamic>>? doc = byUid.docs.firstOrNull;
       if (doc == null) {
@@ -150,7 +124,7 @@ class _LoginPageState extends State<LoginPage> {
         return null;
       }
       // The security rules identify the user through this link.
-      await AuthService().linkAccount(user.uid, doc.id);
+      await AuthService().linkAccount(user.uid, doc.id, known: link);
       return doc;
     } on FirebaseAuthException catch (e) {
       if (AuthService.isNotConfigured(e)) {
@@ -223,7 +197,7 @@ class _LoginPageState extends State<LoginPage> {
                         ),
                         const SizedBox(height: 12),
                         const Text(
-                          'Mantrana',
+                          'Guru Mantrana',
                           textAlign: TextAlign.center,
                           style: TextStyle(
                             fontSize: 22,
@@ -253,10 +227,7 @@ class _LoginPageState extends State<LoginPage> {
                             hintText: 'Enter your email',
                           ),
                           validator: (value) {
-                            if (value == null || value.trim().isEmpty) {
-                              return 'Please enter Email address';
-                            }
-                            return null;
+                            return Check.email(value, label: 'Email address');
                           },
                         ),
                         const SizedBox(height: 20),
@@ -295,7 +266,7 @@ class _LoginPageState extends State<LoginPage> {
                           ),
                           validator: (value) {
                             if (value == null || value.isEmpty) {
-                              return 'Please enter your password';
+                              return 'Password is required.';
                             }
                             return null;
                           },

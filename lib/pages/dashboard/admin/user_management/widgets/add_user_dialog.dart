@@ -1,5 +1,10 @@
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart';
+import '../../../shared/phone_field.dart';
+import '../../../../../core/config/features.dart';
+import '../../../../../core/widgets/notice.dart';
+import '../../../../../core/forms/input_checks.dart';
+import 'package:flutter/services.dart';
 import 'package:mantrana/core/auth/auth_service.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import '../../../../../core/constants/app_colors.dart';
@@ -69,9 +74,9 @@ class _AddUserDialogState extends State<AddUserDialog> {
       final data = widget.existingAdmin!;
       _fullNameController.text = data['fullName'] ?? '';
       _employeeIdController.text = data['employeeId'] ?? '';
-      _phoneController.text = data['phone'] ?? '';
+      _phoneController.text = BdPhone.local(data['phone']);
       _emailController.text = data['email'] ?? '';
-      _emergencyContactController.text = data['emergencyContact'] ?? '';
+      _emergencyContactController.text = BdPhone.local(data['emergencyContact']);
       _presentAddressController.text = data['presentAddress'] ?? '';
       _permanentAddressController.text = data['permanentAddress'] ?? '';
 
@@ -150,15 +155,12 @@ class _AddUserDialogState extends State<AddUserDialog> {
       isValid = _formKeys[_currentStep].currentState!.validate();
     }
     
-    if (_currentStep == 0 && _dateOfBirth == null) {
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Please select Date of Birth.')));
-      return;
-    }
     if (_currentStep == 1 && _joiningDate == null) {
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Please select Joining Date.')));
+      showWarning(context, isValid ? 'Joining date is required.' : formIncomplete);
       return;
     }
     
+    if (!isValid) showWarning(context, formIncomplete);
     if (isValid) {
       setState(() {
         if (_currentStep < 3) _currentStep++;
@@ -178,6 +180,7 @@ class _AddUserDialogState extends State<AddUserDialog> {
       isValid = _formKeys[_currentStep].currentState!.validate();
     }
 
+    if (!isValid) showWarning(context, formIncomplete);
     if (isValid) {
       setState(() {
         _isSubmitting = true;
@@ -188,10 +191,10 @@ class _AddUserDialogState extends State<AddUserDialog> {
           'fullName': _fullNameController.text.trim(),
           'employeeId': _employeeIdController.text.trim(),
           'email': _emailController.text.trim(),
-          'phone': _phoneController.text.trim(),
-          'emergencyContact': _emergencyContactController.text.trim(),
+          'phone': BdPhone.save(_phoneController.text),
+          'emergencyContact': BdPhone.save(_emergencyContactController.text),
           'presentAddress': _presentAddressController.text.trim(),
-          'permanentAddress': _permanentAddressController.text.trim(),
+          'permanentAddress': (_sameAsPresentAddress ? _presentAddressController : _permanentAddressController).text.trim(),
           'dateOfBirth': _dateOfBirth?.toIso8601String(),
           'gender': _selectedGender,
           'employeeType': _employeeType,
@@ -224,13 +227,7 @@ class _AddUserDialogState extends State<AddUserDialog> {
         }
       } catch (e) {
         if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-              content: Text('Failed to save user: ${e.toString().replaceFirst('Exception: ', '')}'),
-              backgroundColor: Colors.redAccent,
-              behavior: SnackBarBehavior.floating,
-            ),
-          );
+          showProblem(context, 'Failed to save user: ${e.toString().replaceFirst('Exception: ', '')}');
         }
       } finally {
         if (mounted) {
@@ -405,8 +402,7 @@ class _AddUserDialogState extends State<AddUserDialog> {
           Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              // Photo Avatar
-              Container(
+              if (Features.profilePhotoUpload) Container(
                 width: 100,
                 height: 100,
                 decoration: BoxDecoration(
@@ -430,14 +426,14 @@ class _AddUserDialogState extends State<AddUserDialog> {
                   ),
                 ),
               ),
-              const SizedBox(width: 24),
+              if (Features.profilePhotoUpload) const SizedBox(width: 24),
               // Main Fields
               Expanded(
                 child: Column(
                   children: [
-                    _buildTextField('Full Name *', _fullNameController, hint: 'e.g. Dr. Alan Turing'),
+                    _buildTextField('Full Name *', _fullNameController, hint: 'e.g. Dr. Kamal Hossain', check: (v) => Check.name(v, label: 'Full name'), typing: Typing.name),
                     const SizedBox(height: 16),
-                    _buildTextField('Employee ID *', _employeeIdController, hint: 'e.g. EMP-2024-101'),
+                    _buildTextField('Employee ID *', _employeeIdController, hint: 'e.g. EMP-2024-101', check: (v) => Check.code(v, label: 'Employee ID')),
                   ],
                 ),
               ),
@@ -452,7 +448,7 @@ class _AddUserDialogState extends State<AddUserDialog> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    const Text('Date of Birth *', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
+                    const Text('Date of Birth', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
                     const SizedBox(height: 8),
                     InkWell(
                       onTap: () async {
@@ -489,7 +485,7 @@ class _AddUserDialogState extends State<AddUserDialog> {
               if (!isWide) const SizedBox(height: 16),
               Expanded(
                 flex: isWide ? 1 : 0,
-                child: _buildDropdown('Gender *', ['Male', 'Female'], _selectedGender, (val) => setState(() => _selectedGender = val)),
+                child: _buildDropdown('Gender', ['Male', 'Female'], _selectedGender, (val) => setState(() => _selectedGender = val), required: false),
               ),
             ],
           ),
@@ -510,10 +506,10 @@ class _AddUserDialogState extends State<AddUserDialog> {
             Flex(
               direction: isWide ? Axis.horizontal : Axis.vertical,
               children: [
-                Expanded(flex: isWide ? 1 : 0, child: _buildDropdown('Employee Type *', ['Faculty / Teacher', 'Department Member / Staff', 'Coordinator', 'Admin'], _employeeType, (v) => setState(() => _employeeType = v))),
+                Expanded(flex: isWide ? 1 : 0, child: _buildDropdown('Employee Type *', ['Faculty / Teacher', 'Department Member / Staff', 'Coordinator', 'Department Head', 'Proctor', 'Admin'], _employeeType, (v) => setState(() => _employeeType = v))),
                 if (isWide) const SizedBox(width: 16),
                 if (!isWide) const SizedBox(height: 16),
-                Expanded(flex: isWide ? 1 : 0, child: _buildDropdown('Designation / Rank *', ['Professor', 'Associate Professor', 'Assistant Professor', 'Lecturer', 'Administrative Officer', 'Coordinator'], _designation, (v) => setState(() => _designation = v))),
+                Expanded(flex: isWide ? 1 : 0, child: _buildDropdown('Designation / Rank *', ['Professor', 'Associate Professor', 'Assistant Professor', 'Lecturer', 'Head of Department', 'Proctor', 'Administrative Officer', 'Coordinator'], _designation, (v) => setState(() => _designation = v))),
               ],
             ),
             const SizedBox(height: 16),
@@ -524,7 +520,9 @@ class _AddUserDialogState extends State<AddUserDialog> {
                   options: _departments,
                   value: _department,
                   loading: _departmentsLoading,
-                  required: !_isAdminForm,
+                  // University-wide positions (e.g. Proctor) have no department;
+                  // the service still requires one for every other staff role.
+                  required: false,
                   decoration: _inputDecoration(''),
                   onChanged: (v) => setState(() => _department = v),
                 )),
@@ -622,17 +620,17 @@ class _AddUserDialogState extends State<AddUserDialog> {
           Flex(
             direction: isWide ? Axis.horizontal : Axis.vertical,
             children: [
-              Expanded(flex: isWide ? 1 : 0, child: _buildTextField('University Email *', _emailController, hint: 'employee@university.edu')),
+              Expanded(flex: isWide ? 1 : 0, child: _buildTextField('University Email *', _emailController, hint: 'employee@university.edu', check: Check.email)),
               if (isWide) const SizedBox(width: 16),
               if (!isWide) const SizedBox(height: 16),
-              Expanded(flex: isWide ? 1 : 0, child: _buildTextField('Phone Number *', _phoneController, hint: '+1 555-0000')),
+              Expanded(flex: isWide ? 1 : 0, child: _buildPhone('Phone Number', _phoneController)),
             ],
           ),
           const SizedBox(height: 16),
-          _buildTextField('Emergency Contact Phone *', _emergencyContactController, hint: '+1 555-9999'),
+          _buildPhone('Emergency Contact Phone', _emergencyContactController),
           const SizedBox(height: 24),
           
-          _buildTextField('Present Address *', _presentAddressController, maxLines: 2, hint: 'Street, City, State, ZIP'),
+          _buildTextField('Present Address', _presentAddressController, required: false, maxLines: 2, hint: 'House, road, area, district'),
           const SizedBox(height: 12),
           
           Row(
@@ -658,7 +656,7 @@ class _AddUserDialogState extends State<AddUserDialog> {
           const SizedBox(height: 12),
           
           if (!_sameAsPresentAddress)
-            _buildTextField('Permanent Address *', _permanentAddressController, maxLines: 2, hint: 'Street, City, State, ZIP'),
+            _buildTextField('Permanent Address', _permanentAddressController, required: false, maxLines: 2, hint: 'House, road, area, district'),
         ],
       ),
     );
@@ -701,7 +699,7 @@ class _AddUserDialogState extends State<AddUserDialog> {
                     );
                   }).toList(),
                   onChanged: (val) => setState(() => _roleId = val),
-                  validator: (v) => v == null ? 'Please assign a role' : null,
+                  validator: (v) => v == null ? 'Role is required.' : null,
                 ),
                 if (selected != null) ...[
                   const SizedBox(height: 12),
@@ -738,7 +736,7 @@ class _AddUserDialogState extends State<AddUserDialog> {
                       onPressed: () => setState(() => _obscurePassword = !_obscurePassword),
                     ),
                   ),
-                  validator: (v) => v == null || v.trim().isEmpty ? 'Required field' : AuthService.passwordProblem(v.trim()),
+                  validator: (v) => v == null || v.trim().isEmpty ? 'Temporary password is required.' : AuthService.passwordProblem(v.trim()),
                 ),
               ],
             ),
@@ -748,7 +746,9 @@ class _AddUserDialogState extends State<AddUserDialog> {
   }
 
   // --- Helpers ---
-  Widget _buildTextField(String label, TextEditingController controller, {String? hint, int maxLines = 1}) {
+  Widget _buildTextField(String label, TextEditingController controller, {String? hint, int maxLines = 1, bool required = true,
+      String? Function(String?)? check, List<TextInputFormatter>? typing}) {
+    final name = label.split(' *').first;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -757,14 +757,25 @@ class _AddUserDialogState extends State<AddUserDialog> {
         TextFormField(
           controller: controller,
           maxLines: maxLines,
-          decoration: _inputDecoration(hint ?? ''),
-          validator: (v) => v == null || v.trim().isEmpty ? 'Required field' : null,
+          inputFormatters: typing,
+          autovalidateMode: AutovalidateMode.onUnfocus,
+          decoration: _inputDecoration(hint ?? '').copyWith(errorMaxLines: 1),
+          validator: check ?? (v) => Check.text(v, name, required: required),
         ),
       ],
     );
   }
 
-  Widget _buildDropdown(String label, List<String> options, String? value, ValueChanged<String?> onChanged) {
+  Widget _buildPhone(String label, TextEditingController controller) => Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(label, style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
+          const SizedBox(height: 8),
+          PhoneField(controller: controller, decoration: _inputDecoration('')),
+        ],
+      );
+
+  Widget _buildDropdown(String label, List<String> options, String? value, ValueChanged<String?> onChanged, {bool required = true}) {
     // Ensure dropdown options are unique. We were accidentally generating duplicate elements if lists had duplicates, 
     // or if the initial value didn't exactly match the type (e.g. Email Invitation)
     final uniqueOptions = options.toSet().toList();
@@ -780,7 +791,7 @@ class _AddUserDialogState extends State<AddUserDialog> {
           decoration: _inputDecoration('Select $label'),
           items: uniqueOptions.map((o) => DropdownMenuItem<String>(value: o, child: Text(o, style: const TextStyle(fontSize: 14)))).toList(),
           onChanged: onChanged,
-          validator: (v) => v == null ? 'Required field' : null,
+          validator: (v) => required && v == null ? '${label.split(' *').first} is required.' : null,
         ),
       ],
     );

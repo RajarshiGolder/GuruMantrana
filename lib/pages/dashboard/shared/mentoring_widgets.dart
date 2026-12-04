@@ -1,5 +1,8 @@
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart';
+import '../../../core/forms/input_checks.dart';
+import '../../../core/widgets/notice.dart';
+import '../../../core/widgets/skeleton.dart';
 import '../../../core/constants/app_colors.dart';
 import '../../../core/models/mentoring_models.dart';
 import '../../../core/services/mentoring_service.dart';
@@ -15,11 +18,44 @@ String formatDateTime(DateTime d) =>
 String errorText(Object e) => e.toString().replaceFirst('Exception: ', '').replaceFirst('Bad state: ', '');
 
 void showResult(BuildContext context, String message, {bool error = false}) {
+  if (error) return showProblem(context, message);
+  hideWarning();
   ScaffoldMessenger.of(context).showSnackBar(SnackBar(
     content: Text(message),
-    backgroundColor: error ? Colors.redAccent : Colors.green,
+    backgroundColor: Colors.green,
     behavior: SnackBarBehavior.floating,
   ));
+}
+
+/// Runs a dialog's save [action]: shows it is busy, closes the dialog when the
+/// save succeeds and shows the result. The navigator and messenger are taken
+/// before waiting, so this works even when saving removes the card (or page)
+/// the dialog was opened from. On an error the dialog stays open for a retry.
+Future<void> runDialogAction(
+  BuildContext dialogContext, {
+  required void Function(bool busy) setBusy,
+  required Future<void> Function() action,
+  required String success,
+}) async {
+  final navigator = Navigator.of(dialogContext);
+  final messenger = ScaffoldMessenger.of(dialogContext);
+  hideWarning();
+  void say(String message, Color color) => messenger
+    ..hideCurrentSnackBar()
+    ..showSnackBar(SnackBar(content: Text(message), backgroundColor: color, behavior: SnackBarBehavior.floating));
+  setBusy(true);
+  try {
+    await action();
+    if (dialogContext.mounted) navigator.pop();
+    say(success, Colors.green);
+  } catch (e) {
+    if (dialogContext.mounted) {
+      showProblem(dialogContext, errorText(e));
+      setBusy(false);
+    } else {
+      say(errorText(e), Colors.redAccent);
+    }
+  }
 }
 
 InputDecoration mentoringInput(String hint) => InputDecoration(
@@ -44,6 +80,7 @@ class StatusChip extends StatelessWidget {
       case CounsellingStatus.accepted:
         return Colors.blue;
       case CounsellingStatus.completed:
+      case 'Approved': // mentee drop requests
         return Colors.green;
       default:
         return Colors.red;
@@ -248,6 +285,7 @@ Future<void> showTextPrompt(
   required Future<void> Function(String text) onSubmit,
   required String successMessage,
   bool required = true,
+  String label = 'This box',
 }) {
   final controller = TextEditingController();
   bool busy = false;
@@ -267,19 +305,16 @@ Future<void> showTextPrompt(
             onPressed: busy
                 ? null
                 : () async {
-                    if (required && controller.text.trim().isEmpty) return;
-                    setState(() => busy = true);
-                    try {
-                      await onSubmit(controller.text);
-                      if (dialogContext.mounted) Navigator.pop(dialogContext);
-                      if (context.mounted) showResult(context, successMessage);
-                    } catch (e) {
-                      if (context.mounted) showResult(context, errorText(e), error: true);
-                      setState(() => busy = false);
-                    }
+                    if (required && warnFirst(dialogContext, [Check.text(controller.text, label, max: 2000)])) return;
+                    await runDialogAction(
+                      dialogContext,
+                      setBusy: (v) => setState(() => busy = v),
+                      success: successMessage,
+                      action: () => onSubmit(controller.text),
+                    );
                   },
             style: ElevatedButton.styleFrom(backgroundColor: AppColors.accent, foregroundColor: AppColors.textPrimary, elevation: 0),
-            child: Text(submitLabel),
+            child: Text(busy ? 'Saving…' : submitLabel),
           ),
         ],
       ),
@@ -288,10 +323,38 @@ Future<void> showTextPrompt(
 }
 
 /// Mentor records what happened in a meeting.
+/// Five tappable stars for a 1–5 rating (0 = not rated yet).
+class StarRating extends StatelessWidget {
+  final int value;
+  final ValueChanged<int>? onChanged;
+  final List<String> hints;
+  const StarRating({super.key, required this.value, this.onChanged, this.hints = const []});
+
+  @override
+  Widget build(BuildContext context) => Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          for (var i = 1; i <= 5; i++)
+            IconButton(
+              tooltip: i <= hints.length ? hints[i - 1] : '$i / 5',
+              visualDensity: VisualDensity.compact,
+              onPressed: onChanged == null ? null : () => onChanged!(i),
+              icon: Icon(i <= value ? Icons.star_rounded : Icons.star_outline_rounded,
+                  color: i <= value ? Colors.amber.shade700 : AppColors.textSecondary, size: 28),
+            ),
+          if (value > 0 && value <= hints.length) ...[
+            const SizedBox(width: 6),
+            Text(hints[value - 1], style: const TextStyle(fontSize: 12, color: AppColors.textSecondary)),
+          ],
+        ],
+      );
+}
+
 Future<void> showCompleteMeetingDialog(BuildContext context, MentoringMeeting meeting) {
   final notes = TextEditingController();
   final actions = TextEditingController();
   bool busy = false;
+  var rating = 0;
   return showDialog(
     context: context,
     builder: (dialogContext) => StatefulBuilder(
@@ -311,6 +374,15 @@ Future<void> showCompleteMeetingDialog(BuildContext context, MentoringMeeting me
               const Text('Agreed actions', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
               const SizedBox(height: 8),
               TextField(controller: actions, maxLines: 3, decoration: mentoringInput('Follow-ups for the student (optional)')),
+              const SizedBox(height: 16),
+              const Text('How did the session go? *', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
+              const Text('Your rating of the student\'s engagement counts towards their mentoring score.',
+                  style: TextStyle(fontSize: 12, color: AppColors.textSecondary)),
+              StarRating(
+                value: rating,
+                hints: const ['Very poor', 'Poor', 'Okay', 'Good', 'Excellent'],
+                onChanged: busy ? null : (v) => setState(() => rating = v),
+              ),
             ],
           ),
         ),
@@ -320,18 +392,21 @@ Future<void> showCompleteMeetingDialog(BuildContext context, MentoringMeeting me
             onPressed: busy
                 ? null
                 : () async {
-                    setState(() => busy = true);
-                    try {
-                      await MentoringService().completeMeeting(meeting.id, notes: notes.text, agreedActions: actions.text);
-                      if (dialogContext.mounted) Navigator.pop(dialogContext);
-                      if (context.mounted) showResult(context, 'Meeting recorded.');
-                    } catch (e) {
-                      if (context.mounted) showResult(context, errorText(e), error: true);
-                      setState(() => busy = false);
+                    if (warnFirst(dialogContext, [
+                      Check.text(notes.text, 'What was discussed', max: 4000),
+                      rating == 0 ? 'Rate the session from 1 to 5 stars.' : null,
+                    ])) {
+                      return;
                     }
+                    await runDialogAction(
+                      dialogContext,
+                      setBusy: (v) => setState(() => busy = v),
+                      success: 'Meeting recorded.',
+                      action: () => MentoringService().completeMeeting(meeting.id, notes: notes.text, agreedActions: actions.text, rating: rating),
+                    );
                   },
             style: ElevatedButton.styleFrom(backgroundColor: AppColors.accent, foregroundColor: AppColors.textPrimary, elevation: 0),
-            child: const Text('Save Notes'),
+            child: Text(busy ? 'Saving…' : 'Save Notes'),
           ),
         ],
       ),
@@ -414,11 +489,39 @@ Widget headerButton(String label, IconData icon, VoidCallback onPressed) {
 }
 
 /// Loads [stream] and builds with its data, showing loading and error states.
+/// Two live lists a page needs, opened at the same time (nesting two
+/// [LiveList]s would only ask for the second after the first arrived).
+class LivePair<A, B> extends StatelessWidget {
+  final Stream<List<A>> first;
+  final Stream<List<B>> second;
+  final Widget Function(BuildContext context, List<A> a, List<B> b) builder;
+  final Widget skeleton;
+
+  const LivePair({super.key, required this.first, required this.second, required this.builder, this.skeleton = const SkeletonPage()});
+
+  @override
+  Widget build(BuildContext context) => StreamBuilder<List<A>>(
+        stream: first,
+        builder: (context, a) => StreamBuilder<List<B>>(
+          stream: second,
+          builder: (context, b) {
+            final error = a.error ?? b.error;
+            if (error != null) return Text('Could not load: ${errorText(error)}', style: const TextStyle(color: Colors.red));
+            if (!a.hasData || !b.hasData) return skeleton;
+            return builder(context, a.data!, b.data!);
+          },
+        ),
+      );
+}
+
 class LiveList<T> extends StatelessWidget {
   final Stream<List<T>> stream;
   final Widget Function(BuildContext context, List<T> items) builder;
 
-  const LiveList({super.key, required this.stream, required this.builder});
+  /// Shown until the first data arrives.
+  final Widget skeleton;
+
+  const LiveList({super.key, required this.stream, required this.builder, this.skeleton = const SkeletonList()});
 
   @override
   Widget build(BuildContext context) {
@@ -429,7 +532,7 @@ class LiveList<T> extends StatelessWidget {
           return Text('Could not load: ${errorText(snapshot.error!)}', style: const TextStyle(color: Colors.red));
         }
         if (!snapshot.hasData) {
-          return const Padding(padding: EdgeInsets.all(32), child: Center(child: CircularProgressIndicator()));
+          return skeleton;
         }
         return builder(context, snapshot.data!);
       },

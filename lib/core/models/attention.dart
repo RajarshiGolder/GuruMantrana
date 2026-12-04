@@ -4,40 +4,136 @@ import 'package:flutter/material.dart';
 import 'assessment_models.dart';
 import 'section_models.dart';
 
-/// Automatic attention levels from assessment marks:
-/// - below 60% in any assessment (class tests, midterm, final...): warning;
-/// - below 40%: serious attention, with counselling.
+/// Risk levels from assessment marks, mildest to worst. The thresholds come
+/// from the department's [RiskZones] (default: moderate below 60%, serious
+/// below 40%). A serious level also requests counselling automatically.
 class AttentionLevel {
   static const none = 'none';
+
+  /// Moderate risk. Stored as 'warning' (its original name) so existing
+  /// records keep working.
   static const warning = 'warning';
+  static const moderate = warning;
+  static const high = 'high';
   static const serious = 'serious';
 
-  static const warningBelow = 60.0;
-  static const seriousBelow = 40.0;
+  /// Every risk level, mildest first.
+  static const all = [moderate, high, serious];
 
-  static String forPercent(double percent) =>
-      percent < seriousBelow ? serious : (percent < warningBelow ? warning : none);
+  /// The level for a percentage under [zones] (the default zones if none).
+  static String forPercent(double percent, [RiskZones? zones]) => (zones ?? RiskZones.defaults).levelFor(percent);
 
-  static int rank(String level) => level == serious ? 2 : (level == warning ? 1 : 0);
+  static int rank(String level) => switch (level) {
+        serious => 3,
+        high => 2,
+        warning => 1,
+        _ => 0,
+      };
   static String worst(String a, String b) => rank(a) >= rank(b) ? a : b;
 
-  static String label(String level) => switch (level) {
-        serious => 'Serious attention',
-        warning => 'Warning zone',
+  /// True for any risk level (moderate, high or serious).
+  static bool isAtRisk(String level) => rank(level) > 0;
+
+  /// Name of a risk category as people choose it, e.g. "High risk".
+  static String categoryName(String level) => switch (level) {
+        serious => 'Serious risk',
+        high => 'High risk',
+        warning => 'Moderate risk',
         _ => 'On track',
       };
 
+  static String label(String level) => categoryName(level);
+
   static Color color(String level) => switch (level) {
         serious => Colors.red.shade700,
+        high => Colors.deepOrange.shade700,
         warning => Colors.amber.shade800,
         _ => Colors.green.shade700,
       };
 
   static Color background(String level) => switch (level) {
         serious => Colors.red.shade50,
+        high => Colors.deepOrange.shade50,
         warning => Colors.amber.shade50,
         _ => Colors.green.shade50,
       };
+}
+
+/// One risk zone: a category and the percentage below which it applies.
+class RiskZone {
+  final String level;
+  final double below;
+  const RiskZone(this.level, this.below);
+
+  Map<String, dynamic> toMap() => {'level': level, 'below': below};
+
+  factory RiskZone.fromMap(Map m) => RiskZone(
+        AttentionLevel.all.contains(m['level']) ? m['level'] as String : AttentionLevel.moderate,
+        (m['below'] as num?)?.toDouble() ?? 0,
+      );
+
+  @override
+  bool operator ==(Object other) => other is RiskZone && other.level == level && other.below == below;
+  @override
+  int get hashCode => Object.hash(level, below);
+}
+
+/// A department's (or the university's) risk zones: up to one zone per
+/// category, each with a "below X%" threshold. Worse categories must have
+/// lower thresholds (e.g. moderate < 60, high < 50, serious < 40).
+class RiskZones {
+  final List<RiskZone> zones;
+  const RiskZones(this.zones);
+
+  /// The built-in zones used until a department or university sets its own.
+  static const defaults = RiskZones([RiskZone(AttentionLevel.moderate, 60), RiskZone(AttentionLevel.serious, 40)]);
+
+  /// Zones from the worst (lowest threshold) to the mildest.
+  List<RiskZone> get ordered => [...zones]..sort((a, b) => a.below.compareTo(b.below));
+
+  String levelFor(double percent) {
+    for (final z in ordered) {
+      if (percent < z.below) return z.level;
+    }
+    return AttentionLevel.none;
+  }
+
+  /// Threshold of [level], or null if this set has no such zone.
+  double? belowFor(String level) => zones.where((z) => z.level == level).firstOrNull?.below;
+
+  /// e.g. "Moderate risk below 60% • Serious risk below 40%".
+  String describe() => [
+        for (final z in [...zones]..sort((a, b) => AttentionLevel.rank(a.level).compareTo(AttentionLevel.rank(b.level))))
+          '${AttentionLevel.categoryName(z.level)} below ${_pct(z.below)}%',
+      ].join(' • ');
+
+  static String _pct(double v) => v == v.roundToDouble() ? v.toInt().toString() : v.toStringAsFixed(1);
+
+  /// Problems that stop these zones being saved; empty when valid.
+  List<String> problems() {
+    final out = <String>[];
+    if (zones.isEmpty) out.add('Add at least one zone.');
+    final seen = <String>{};
+    for (final z in zones) {
+      if (!seen.add(z.level)) out.add('${AttentionLevel.categoryName(z.level)} is used more than once.');
+      if (z.below <= 0 || z.below > 100) out.add('${AttentionLevel.categoryName(z.level)}: the value must be between 1 and 100.');
+    }
+    final byRank = [...zones]..sort((a, b) => AttentionLevel.rank(a.level).compareTo(AttentionLevel.rank(b.level)));
+    for (var i = 1; i < byRank.length; i++) {
+      if (byRank[i].below >= byRank[i - 1].below) {
+        out.add('${AttentionLevel.categoryName(byRank[i].level)} must start below ${AttentionLevel.categoryName(byRank[i - 1].level)} '
+            '(${_pct(byRank[i - 1].below)}%).');
+      }
+    }
+    return out;
+  }
+
+  List<Map<String, dynamic>> toList() => [for (final z in zones) z.toMap()];
+
+  factory RiskZones.fromList(Object? list) {
+    final zones = [for (final m in (list as List? ?? const []).whereType<Map>()) RiskZone.fromMap(m)];
+    return zones.isEmpty ? defaults : RiskZones(zones);
+  }
 }
 
 /// One assessment that put the student below a threshold.
@@ -111,15 +207,15 @@ class StudentAttention {
 
   /// Works out the attention status from the student's sections: every
   /// assessment's score (including running averages of entered items) is
-  /// compared with the thresholds. Courses without a mark distribution use
+  /// compared with [zones]. Courses without a mark distribution use
   /// their final total.
-  static StudentAttention evaluate(String studentDocId, Iterable<(CourseSection, MarkDistribution)> sections) {
+  static StudentAttention evaluate(String studentDocId, Iterable<(CourseSection, MarkDistribution)> sections, {RiskZones zones = RiskZones.defaults}) {
     final reasons = <AttentionReason>[];
     for (final (section, distribution) in sections) {
       if (distribution.isEmpty) {
         final grade = section.grades[studentDocId];
         if (grade == null) continue;
-        final level = AttentionLevel.forPercent(grade.marks);
+        final level = AttentionLevel.forPercent(grade.marks, zones);
         if (level != AttentionLevel.none) {
           reasons.add(AttentionReason(courseCode: section.courseCode, assessment: 'Total', score: grade.marks, outOf: 100, level: level));
         }
@@ -129,7 +225,7 @@ class StudentAttention {
       for (final c in distribution.components) {
         final score = result.scores[c.key];
         if (score == null || c.marks <= 0) continue;
-        final level = AttentionLevel.forPercent(score / c.marks * 100);
+        final level = AttentionLevel.forPercent(score / c.marks * 100, zones);
         if (level != AttentionLevel.none) {
           reasons.add(AttentionReason(courseCode: section.courseCode, assessment: c.name, score: score, outOf: c.marks, level: level));
         }

@@ -1,9 +1,12 @@
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart';
+import '../../dashboard/shared/profile_edit.dart';
 import '../../../../core/constants/app_colors.dart';
 import '../data/student_portal_data.dart';
 import '../../../core/session/app_session.dart';
 import '../../dashboard/shared/password_dialogs.dart';
+import 'package:flutter/services.dart';
+import '../../../core/services/guardian_card_service.dart';
 
 class StudentProfilePage extends StatelessWidget {
   const StudentProfilePage({super.key});
@@ -11,6 +14,7 @@ class StudentProfilePage extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final profile = StudentPortalScope.of(context).profile;
+    final record = StudentPortalScope.of(context).record;
 
     return SingleChildScrollView(
       child: Column(
@@ -21,6 +25,15 @@ class StudentProfilePage extends StatelessWidget {
           Text('View your registered student record and academic information.', style: Theme.of(context).textTheme.bodyMedium),
           if (AppSession().userId != null) ...[
             const SizedBox(height: 16),
+            if (record.isNotEmpty) ...[
+              ProfileCompletionCard(record: record, student: true),
+              OutlinedButton.icon(
+                onPressed: () => showEditProfileDialog(context, record, student: true),
+                icon: const Icon(Icons.edit_outlined, size: 18),
+                label: const Text('Edit my details'),
+              ),
+              const SizedBox(height: 10),
+            ],
             OutlinedButton.icon(
               onPressed: () => showChangeMyPasswordDialog(context),
               style: OutlinedButton.styleFrom(
@@ -47,7 +60,7 @@ class StudentProfilePage extends StatelessWidget {
                   radius: 36,
                   backgroundColor: AppColors.accent,
                   child: Text(
-                    profile.fullName[0],
+                    profile.fullName.isEmpty ? '?' : profile.fullName[0],
                     style: const TextStyle(fontSize: 28, fontWeight: FontWeight.w700, color: AppColors.textPrimary),
                   ),
                 ),
@@ -91,6 +104,21 @@ class StudentProfilePage extends StatelessWidget {
               const SizedBox(height: 12),
               _buildRow('Present Address', profile.presentAddress),
               _buildRow('Permanent Address', profile.permanentAddress),
+            ],
+          ),
+          const SizedBox(height: 24),
+
+          // Guardian portal access: the student can pass the code to their guardians.
+          _buildSectionCard(
+            title: 'Guardian Portal Access',
+            children: [
+              const Text(
+                'Your guardians can follow your progress in the guardian portal with your Student ID and this code. '
+                'Share it only with your guardians. If it was shared with someone else, ask your department office for a new one.',
+                style: TextStyle(fontSize: 12, color: AppColors.textSecondary, height: 1.4),
+              ),
+              const SizedBox(height: 12),
+              _GuardianCode(code: profile.guardianCode),
             ],
           ),
           const SizedBox(height: 24),
@@ -170,7 +198,7 @@ class StudentProfilePage extends StatelessWidget {
                 SizedBox(width: 12),
                 Expanded(
                   child: Text(
-                    'Student profile information is managed by university administrators. To request updates to your record, please contact your department office.',
+                    'You can edit your contact details and addresses. Everything else is managed by your university; ask your department office to change it.',
                     style: TextStyle(fontSize: 12, color: AppColors.textSecondary),
                   ),
                 ),
@@ -185,10 +213,10 @@ class StudentProfilePage extends StatelessWidget {
 
   Widget _buildSectionCard({required String title, required List<Widget> children}) {
     return Container(
-      padding: const EdgeInsets.all(24),
+      padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
         color: AppColors.inputBackground,
-        borderRadius: BorderRadius.circular(20),
+        borderRadius: BorderRadius.circular(14),
         border: Border.all(color: AppColors.containerBorder),
       ),
       child: Column(
@@ -217,6 +245,55 @@ class StudentProfilePage extends StatelessWidget {
           ),
         ],
       ),
+    );
+  }
+}
+
+/// The guardian access code, hidden until "Show", with a copy button.
+class _GuardianCode extends StatefulWidget {
+  final String code;
+  const _GuardianCode({required this.code});
+
+  @override
+  State<_GuardianCode> createState() => _GuardianCodeState();
+}
+
+class _GuardianCodeState extends State<_GuardianCode> {
+  bool _shown = false;
+
+  @override
+  Widget build(BuildContext context) {
+    if (widget.code.isEmpty) {
+      return const Text('No code yet. Ask your department office to create one.',
+          style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600));
+    }
+    final formatted = GuardianCardService.formatCode(widget.code);
+    return Wrap(
+      spacing: 8,
+      runSpacing: 8,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      children: [
+        Container(
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+          decoration: BoxDecoration(
+            color: AppColors.background,
+            borderRadius: BorderRadius.circular(10),
+            border: Border.all(color: AppColors.border),
+          ),
+          child: Text(_shown ? formatted : '••••-••••',
+              style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700, letterSpacing: 2, fontFamily: 'monospace')),
+        ),
+        OutlinedButton(onPressed: () => setState(() => _shown = !_shown), child: Text(_shown ? 'Hide' : 'Show')),
+        OutlinedButton(
+          onPressed: () async {
+            await Clipboard.setData(ClipboardData(text: formatted));
+            if (context.mounted) {
+              ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Guardian access code copied.')));
+            }
+          },
+          child: const Text('Copy'),
+        ),
+      ],
     );
   }
 }

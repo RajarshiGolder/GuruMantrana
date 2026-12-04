@@ -1,4 +1,7 @@
 import '../../../../core/models/attention.dart';
+import '../../../../core/models/inactivity.dart';
+import '../../../../core/models/mentoring_score.dart';
+import '../../../../core/models/student_figures.dart';
 
 class StudentModel {
   final String studentId;
@@ -14,11 +17,18 @@ class StudentModel {
   final String? gpa;
   final String? attentionReason;
 
-  /// Automatic attention level (none / warning / serious), see AttentionLevel.
+  /// Risk level (none / moderate / high / serious), see AttentionLevel.
   final String attentionLevel;
+
+  /// Days without activity (null when not tracked) and its label.
+  final int? inactiveDays;
+  final String activity;
 
   /// The Firestore document ID, when loaded from Firestore.
   final String? docId;
+
+  /// Mentoring score (starts at 100).
+  final double mentoringScore;
 
   const StudentModel({
     required this.studentId,
@@ -35,7 +45,14 @@ class StudentModel {
     this.attentionReason,
     this.attentionLevel = AttentionLevel.none,
     this.docId,
+    this.inactiveDays,
+    this.activity = Inactivity.notTracked,
+    this.mentoringScore = ScoreRules.startScore,
+    this.cgpa,
   });
+
+  /// CGPA (entered or worked out from semester results), if known.
+  final double? cgpa;
 
   /// Builds a student from a Firestore `students` record. Missing fields are
   /// shown as "—" rather than made-up values.
@@ -58,12 +75,16 @@ class StudentModel {
       academicStatus: status,
       performanceCategory: AttentionLevel.label(level),
       attentionLevel: level,
+      inactiveDays: Inactivity.days(data),
+      activity: Inactivity.label(data),
       attentionReason: attention.reasons.isNotEmpty
           ? attention.summary
           : (status == 'Requires Attention' ? 'Marked "Requires Attention" by staff.' : null),
       email: data['email'] as String?,
       phone: data['contactNumber'] as String?,
       docId: docId,
+      mentoringScore: MentoringScore.of(data),
+      cgpa: StudentFigures.cgpa(data),
     );
   }
 }

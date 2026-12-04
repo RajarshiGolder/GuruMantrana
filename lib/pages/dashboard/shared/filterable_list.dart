@@ -1,6 +1,7 @@
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart';
 import '../../../core/constants/app_colors.dart';
+import 'list_preset.dart';
 
 /// A filter on a list: one dropdown whose options are the distinct values
 /// in the list (or [options] when given).
@@ -9,7 +10,15 @@ class ListFilter<T> {
   final String Function(T item) valueOf;
   final List<String>? options;
 
-  const ListFilter(this.label, this.valueOf, {this.options});
+  /// Extra choices matching several values, e.g. "Any risk".
+  final Map<String, bool Function(String)> groups;
+
+  const ListFilter(this.label, this.valueOf, {this.options, this.groups = const {}});
+
+  bool matches(T item, String want) {
+    final group = groups[want];
+    return group == null ? valueOf(item) == want : group(valueOf(item));
+  }
 }
 
 /// A sort choice. [key] returns a String, num, DateTime or bool; nulls go
@@ -37,6 +46,9 @@ class FilterableList<T> extends StatefulWidget {
   /// list below the toolbar then fills the remaining height.
   final bool fillHeight;
 
+  /// Filters a tapped card asked for; filters with other labels are cleared.
+  final ListPreset? preset;
+
   const FilterableList({
     super.key,
     required this.items,
@@ -46,6 +58,7 @@ class FilterableList<T> extends StatefulWidget {
     this.filters = const [],
     this.sorts = const [],
     this.fillHeight = false,
+    this.preset,
   });
 
   @override
@@ -57,6 +70,26 @@ class _FilterableListState<T> extends State<FilterableList<T>> {
   late final List<String?> _filterValues = List.filled(widget.filters.length, null);
   int _sort = 0;
   late bool _descending = widget.sorts.isEmpty ? false : widget.sorts.first.descending;
+
+  @override
+  void initState() {
+    super.initState();
+    _apply(widget.preset);
+  }
+
+  @override
+  void didUpdateWidget(FilterableList<T> old) {
+    super.didUpdateWidget(old);
+    if (!identical(old.preset, widget.preset)) _apply(widget.preset);
+  }
+
+  void _apply(ListPreset? p) {
+    if (p == null) return;
+    _search.clear();
+    for (var i = 0; i < widget.filters.length; i++) {
+      _filterValues[i] = p[widget.filters[i].label];
+    }
+  }
 
   @override
   void dispose() {
@@ -81,7 +114,7 @@ class _FilterableListState<T> extends State<FilterableList<T>> {
       if (q.isNotEmpty && !widget.searchText(item).toLowerCase().contains(q)) return false;
       for (var i = 0; i < widget.filters.length; i++) {
         final want = _filterValues[i];
-        if (want != null && widget.filters[i].valueOf(item) != want) return false;
+        if (want != null && !widget.filters[i].matches(item, want)) return false;
       }
       return true;
     }).toList();
@@ -189,12 +222,17 @@ class _FilterableListState<T> extends State<FilterableList<T>> {
 
   Widget _filterDropdown(int i) {
     final f = widget.filters[i];
-    final options = f.options ??
-        ({for (final item in widget.items) f.valueOf(item)}.where((v) => v.trim().isNotEmpty).toList()..sort());
-    final value = options.contains(_filterValues[i]) ? _filterValues[i] : null;
+    final value = _filterValues[i];
+    final options = <String>{
+      ...f.groups.keys,
+      ...f.options ?? ({for (final item in widget.items) f.valueOf(item)}.where((v) => v.trim().isNotEmpty).toList()..sort()),
+      ?value, // kept even when no row has it any more
+    };
     return SizedBox(
       width: 190,
       child: DropdownButtonFormField<String?>(
+        // A new key when the value is set from outside (a card, or Clear).
+        key: ValueKey('${f.label}|$value'),
         isExpanded: true,
         initialValue: value,
         decoration: _decoration(f.label),

@@ -1,12 +1,23 @@
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart';
+import '../../../shared/phone_field.dart';
+import '../../../../../core/config/features.dart';
+import '../../../../../core/widgets/notice.dart';
+import '../../../../../core/forms/input_checks.dart';
+import 'package:flutter/services.dart';
+import 'package:cloud_firestore/cloud_firestore.dart';
 import '../../../../../core/constants/app_colors.dart';
 import '../../../../../core/services/university_admin_service.dart';
 import '../../../../../core/models/department_option.dart';
 import '../../../shared/department_dropdown.dart';
+import '../../../../../core/auth/auth_service.dart';
 
 class AddStudentDialog extends StatefulWidget {
-  const AddStudentDialog({super.key});
+  /// Set both to edit an existing student instead of adding one.
+  final String? docId;
+  final Map<String, dynamic>? existing;
+
+  const AddStudentDialog({super.key, this.docId, this.existing});
 
   @override
   State<AddStudentDialog> createState() => _AddStudentDialogState();
@@ -50,6 +61,13 @@ class _AddStudentDialogState extends State<AddStudentDialog> {
   String _studentStatus = 'Active';
   DateTime? _admissionDate;
 
+  // University records (optional): blank CGPA / credits / fee due are worked
+  // out from the semester results and fee sectors.
+  final _cgpaController = TextEditingController();
+  final _creditsController = TextEditingController();
+  final _feeDueController = TextEditingController();
+  DateTime? _idExpiry;
+
   // Step 3: Previous Academic
   final _sscInstitutionController = TextEditingController();
   String? _sscBoard;
@@ -78,19 +96,107 @@ class _AddStudentDialogState extends State<AddStudentDialog> {
   bool _departmentsLoading = true;
   List<String> _programs = [];
   List<String> _sessions = [];
+  List<String> _semesterOptions = [];
+  List<String> _batchOptions = [];
   
   @override
   void initState() {
     super.initState();
+    if (widget.existing != null) _prefill(widget.existing!);
     _loadAcademicData();
   }
   
+  bool get _editing => widget.docId != null;
+
+  /// Fills the form from an existing student record (edit mode).
+  void _prefill(Map<String, dynamic> d) {
+    String s(String k) => (d[k] ?? '').toString();
+    String? opt(String k) => (d[k] == null || '${d[k]}'.trim().isEmpty) ? null : '${d[k]}';
+    DateTime? date(String k) {
+      final v = d[k];
+      if (v is Timestamp) return v.toDate();
+      if (v is String) return DateTime.tryParse(v);
+      return null;
+    }
+
+    _studentNameController.text = s('fullName');
+    _studentIdController.text = s('studentId');
+    _contactNumberController.text = BdPhone.local(d['contactNumber']);
+    _emailController.text = s('email');
+    _presentAddressController.text = s('presentAddress');
+    _permanentAddressController.text = s('permanentAddress');
+    _dateOfBirth = date('dateOfBirth');
+
+    _fatherNameController.text = s('fatherName');
+    _fatherOccupation = opt('fatherOccupation');
+    _fatherIncomeController.text = s('fatherIncome');
+    _fatherContactController.text = BdPhone.local(d['fatherContact']);
+    _fatherEmailController.text = s('fatherEmail');
+    _motherNameController.text = s('motherName');
+    _motherOccupation = opt('motherOccupation');
+    _motherIncomeController.text = s('motherIncome');
+    _motherContactController.text = BdPhone.local(d['motherContact']);
+    _motherEmailController.text = s('motherEmail');
+
+    _department = opt('departmentId');
+    _program = opt('program');
+    _batch = opt('batch');
+    _session = opt('session');
+    _currentSemester = opt('currentSemester');
+    _studentStatus = opt('studentStatus') ?? 'Active';
+    _admissionDate = date('admissionDate');
+    _cgpaController.text = s('cgpa');
+    _creditsController.text = s('creditsCompleted');
+    _feeDueController.text = s('feeDue');
+    _idExpiry = date('idExpiry');
+
+    _sscInstitutionController.text = s('sscInstitution');
+    _sscBoard = opt('sscBoard');
+    _sscGroup = opt('sscGroup');
+    _sscPassingYear = opt('sscPassingYear');
+    _sscGpaController.text = s('sscGpa');
+    _sscRollController.text = s('sscRoll');
+    _sscRegController.text = s('sscReg');
+    _hscInstitutionController.text = s('hscInstitution');
+    _hscBoard = opt('hscBoard');
+    _hscGroup = opt('hscGroup');
+    _hscPassingYear = opt('hscPassingYear');
+    _hscGpaController.text = s('hscGpa');
+    _hscRollController.text = s('hscRoll');
+    _hscRegController.text = s('hscReg');
+
+    TextEditingController c(Map r, String k) => TextEditingController(text: (r[k] ?? '').toString());
+    for (final r in (d['semesters'] as List? ?? const []).whereType<Map>()) {
+      _semesters.add({
+        'semesterName': r['semesterName'],
+        'creditTaken': c(r, 'creditTaken'),
+        'creditCompleted': c(r, 'creditCompleted'),
+        'coursesCompleted': c(r, 'coursesCompleted'),
+        'sgpa': c(r, 'sgpa'),
+        'expanded': false,
+      });
+    }
+    for (final r in (d['feeSectors'] as List? ?? const []).whereType<Map>()) {
+      _feeSectors.add({'sector': r['sector'], 'totalCharge': c(r, 'totalCharge'), 'paidAmount': c(r, 'paidAmount')});
+    }
+    for (final r in (d['waivers'] as List? ?? const []).whereType<Map>()) {
+      _waivers.add({'type': r['type'], 'amount': c(r, 'amount')});
+    }
+  }
+
   Future<void> _loadAcademicData() async {
     final depts = await UniversityAdminService().getDepartments();
     final progs = await UniversityAdminService().getAcademicProgramNames();
     final sess = await UniversityAdminService().getAcademicSessionNames();
+    // The university's own semesters and batches (Academic Management);
+    // standard choices until it sets them up.
+    final sems = await UniversityAdminService().getAcademicListNames('semesters');
+    final batches = await UniversityAdminService().getAcademicListNames('batches');
+    final year = DateTime.now().year;
     if (mounted) {
       setState(() {
+        _semesterOptions = sems.isNotEmpty ? sems : UniversityAdminService.semesterPresets['Semester 1–8']!;
+        _batchOptions = batches.isNotEmpty ? batches : [for (var y = year; y >= year - 5; y--) '$y-${y + 4}'];
         _departments = depts;
         _departmentsLoading = false;
         if (_department == null && depts.length == 1) _department = depts.first.id;
@@ -120,6 +226,10 @@ class _AddStudentDialogState extends State<AddStudentDialog> {
     _motherContactController.dispose();
     _motherEmailController.dispose();
     _motherOccupationOtherController.dispose();
+
+    _cgpaController.dispose();
+    _creditsController.dispose();
+    _feeDueController.dispose();
 
     _sscInstitutionController.dispose();
     _sscGpaController.dispose();
@@ -154,16 +264,18 @@ class _AddStudentDialogState extends State<AddStudentDialog> {
       isValid = _formKeys[_currentStep].currentState!.validate();
     }
 
-    if (_currentStep == 0 && _dateOfBirth == null) {
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Please select Date of Birth.')));
-      return;
-    }
-    
-    if (_currentStep == 2 && _admissionDate == null) {
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Please select Admission Date.')));
+    // A new student's ID is their first password, so it needs the minimum length.
+    if (_currentStep == 0 && !_editing && _studentIdController.text.trim().length < AuthService.minPasswordLength) {
+      showWarning(context, isValid ? 'The Student ID needs at least ${AuthService.minPasswordLength} characters.' : formIncomplete);
       return;
     }
 
+    if (_currentStep == 2 && _admissionDate == null) {
+      showWarning(context, isValid ? 'Admission date is required.' : formIncomplete);
+      return;
+    }
+
+    if (!isValid) showWarning(context, formIncomplete);
     if (isValid) {
       setState(() {
         if (_currentStep < 5) _currentStep++;
@@ -195,29 +307,30 @@ class _AddStudentDialogState extends State<AddStudentDialog> {
       isValid = _formKeys[_currentStep].currentState!.validate();
     }
 
+    if (!isValid) showWarning(context, formIncomplete);
     if (isValid) {
       setState(() => _isSubmitting = true);
 
       try {
-        await UniversityAdminService().createStudent({
+        final payload = <String, dynamic>{
           'studentName': _studentNameController.text.trim(),
           'studentId': _studentIdController.text.trim(),
-          'contactNumber': _contactNumberController.text.trim(),
+          'contactNumber': BdPhone.save(_contactNumberController.text),
           'email': _emailController.text.trim(),
           'presentAddress': _presentAddressController.text.trim(),
-          'permanentAddress': _permanentAddressController.text.trim(),
+          'permanentAddress': (_sameAsPresentAddress ? _presentAddressController : _permanentAddressController).text.trim(),
           'dateOfBirth': _dateOfBirth?.toIso8601String(),
           
           'fatherName': _fatherNameController.text.trim(),
           'fatherOccupation': _fatherOccupation == 'Other' ? _fatherOccupationOtherController.text.trim() : _fatherOccupation,
           'fatherIncome': _fatherIncomeController.text.trim(),
-          'fatherContact': _fatherContactController.text.trim(),
+          'fatherContact': BdPhone.save(_fatherContactController.text),
           'fatherEmail': _fatherEmailController.text.trim(),
           
           'motherName': _motherNameController.text.trim(),
           'motherOccupation': _motherOccupation == 'Other' ? _motherOccupationOtherController.text.trim() : _motherOccupation,
           'motherIncome': _motherIncomeController.text.trim(),
-          'motherContact': _motherContactController.text.trim(),
+          'motherContact': BdPhone.save(_motherContactController.text),
           'motherEmail': _motherEmailController.text.trim(),
           
           'departmentId': _department,
@@ -227,7 +340,11 @@ class _AddStudentDialogState extends State<AddStudentDialog> {
           'currentSemester': _currentSemester,
           'studentStatus': _studentStatus,
           'admissionDate': _admissionDate?.toIso8601String(),
-          
+          'cgpa': _cgpaController.text.trim(),
+          'creditsCompleted': _creditsController.text.trim(),
+          'feeDue': _feeDueController.text.trim().replaceAll(',', ''),
+          'idExpiry': _idExpiry?.toIso8601String(),
+
           'sscInstitution': _sscInstitutionController.text.trim(),
           'sscBoard': _sscBoard,
           'sscGroup': _sscGroup,
@@ -247,13 +364,20 @@ class _AddStudentDialogState extends State<AddStudentDialog> {
           'semesters': _plainRows(_semesters),
           'feeSectors': _plainRows(_feeSectors),
           'waivers': _plainRows(_waivers),
-        });
+        };
+        if (_editing) {
+          await UniversityAdminService().updateStudent(widget.docId!, payload);
+        } else {
+          await UniversityAdminService().createStudent(payload);
+        }
 
         if (mounted) {
           Navigator.pop(context);
           ScaffoldMessenger.of(context).showSnackBar(
             SnackBar(
-              content: Text('Student "${_studentNameController.text.trim()}" added. They can sign in with their email; the first password is their contact number.'),
+              content: Text(_editing
+                  ? 'Student "${_studentNameController.text.trim()}" updated.'
+                  : 'Student "${_studentNameController.text.trim()}" added. They sign in with their email; the first password is their Student ID.'),
               backgroundColor: Colors.green,
               behavior: SnackBarBehavior.floating,
             ),
@@ -261,13 +385,7 @@ class _AddStudentDialogState extends State<AddStudentDialog> {
         }
       } catch (e) {
         if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-              content: Text('Failed to save student: ${e.toString()}'),
-              backgroundColor: Colors.redAccent,
-              behavior: SnackBarBehavior.floating,
-            ),
-          );
+          showProblem(context, 'Failed to save student: ${e.toString()}');
         }
       } finally {
         if (mounted) setState(() => _isSubmitting = false);
@@ -300,9 +418,9 @@ class _AddStudentDialogState extends State<AddStudentDialog> {
             Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
-                const Text(
-                  'Add Student Record',
-                  style: TextStyle(fontSize: 20, fontWeight: FontWeight.w700, color: AppColors.textPrimary),
+                Text(
+                  _editing ? 'Edit Student Record' : 'Add Student Record',
+                  style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w700, color: AppColors.textPrimary),
                 ),
                 IconButton(
                   onPressed: () => Navigator.pop(context),
@@ -353,7 +471,7 @@ class _AddStudentDialogState extends State<AddStudentDialog> {
                       ),
                       child: _isSubmitting && _currentStep == 5
                         ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2, color: AppColors.textPrimary))
-                        : Text(_currentStep == 5 ? 'Create Student' : 'Next Step', style: const TextStyle(fontWeight: FontWeight.w600)),
+                        : Text(_currentStep == 5 ? (_editing ? 'Save Changes' : 'Create Student') : 'Next Step', style: const TextStyle(fontWeight: FontWeight.w600)),
                     ),
                   ],
                 ),
@@ -429,7 +547,7 @@ class _AddStudentDialogState extends State<AddStudentDialog> {
           Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Container(
+              if (Features.profilePhotoUpload) Container(
                 width: 100,
                 height: 100,
                 decoration: BoxDecoration(
@@ -453,13 +571,19 @@ class _AddStudentDialogState extends State<AddStudentDialog> {
                   ),
                 ),
               ),
-              const SizedBox(width: 24),
+              if (Features.profilePhotoUpload) const SizedBox(width: 24),
               Expanded(
                 child: Column(
                   children: [
-                    _buildTextField('Student Name *', _studentNameController, hint: 'e.g. John Doe'),
+                    // The Student ID comes first: it is also the first password.
+                    _buildTextField(
+                      _editing ? 'Student ID *' : 'Student ID * (also the first password)',
+                      _studentIdController,
+                      hint: 'e.g. 0242310005101001',
+                      check: (v) => Check.code(v, label: 'Student ID', min: _editing ? 1 : AuthService.minPasswordLength),
+                    ),
                     const SizedBox(height: 16),
-                    _buildTextField('Student ID *', _studentIdController, hint: 'e.g. STU-2024-001'),
+                    _buildTextField('Student Name *', _studentNameController, hint: 'e.g. Ayesha Rahman', check: (v) => Check.name(v, label: 'Student name'), typing: Typing.name),
                   ],
                 ),
               ),
@@ -469,17 +593,17 @@ class _AddStudentDialogState extends State<AddStudentDialog> {
           Flex(
             direction: isWide ? Axis.horizontal : Axis.vertical,
             children: [
-              Expanded(flex: isWide ? 1 : 0, child: _buildTextField('Contact Number *', _contactNumberController, hint: '+1 555-0000')),
+              Expanded(flex: isWide ? 1 : 0, child: _buildPhone('Contact Number', _contactNumberController)),
               if (isWide) const SizedBox(width: 16),
               if (!isWide) const SizedBox(height: 16),
-              Expanded(flex: isWide ? 1 : 0, child: _buildTextField('Email Address * (student login)', _emailController, hint: 'student@university.edu')),
+              Expanded(flex: isWide ? 1 : 0, child: _buildTextField('Email Address * (student login)', _emailController, hint: 'e.g. name12345@diu.edu.bd', check: Check.email, keyboardType: TextInputType.emailAddress)),
             ],
           ),
           const SizedBox(height: 16),
           Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              const Text('Date of Birth *', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
+              const Text('Date of Birth', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
               const SizedBox(height: 8),
               InkWell(
                 onTap: () async {
@@ -509,7 +633,7 @@ class _AddStudentDialogState extends State<AddStudentDialog> {
             ],
           ),
           const SizedBox(height: 24),
-          _buildTextField('Present Address *', _presentAddressController, maxLines: 2, hint: 'Street, City, State, ZIP'),
+          _buildTextField('Present Address', _presentAddressController, required: false, maxLines: 2, hint: 'House, road, area, district'),
           const SizedBox(height: 12),
           Row(
             children: [
@@ -533,7 +657,7 @@ class _AddStudentDialogState extends State<AddStudentDialog> {
           ),
           const SizedBox(height: 12),
           if (!_sameAsPresentAddress)
-            _buildTextField('Permanent Address *', _permanentAddressController, maxLines: 2, hint: 'Street, City, State, ZIP'),
+            _buildTextField('Permanent Address', _permanentAddressController, required: false, maxLines: 2, hint: 'House, road, area, district'),
         ],
       ),
     );
@@ -567,19 +691,19 @@ class _AddStudentDialogState extends State<AddStudentDialog> {
                         ],
                       ),
                       const SizedBox(height: 16),
-                      _buildTextField('Name *', _fatherNameController),
+                      _buildTextField('Name', _fatherNameController, required: false, check: (v) => Check.name(v, required: false), typing: Typing.name),
                       const SizedBox(height: 12),
                       _buildDropdown('Occupation', ['Service', 'Business', 'Retired', 'Other'], _fatherOccupation, (v) => setState(() => _fatherOccupation = v), required: false),
                       if (_fatherOccupation == 'Other') ...[
                         const SizedBox(height: 12),
-                        _buildTextField('Specify Occupation', _fatherOccupationOtherController),
+                        _buildTextField('Specify Occupation', _fatherOccupationOtherController, required: false),
                       ],
                       const SizedBox(height: 12),
-                      _buildTextField('Monthly Income', _fatherIncomeController, hint: 'e.g. 50000', required: false),
+                      _buildTextField('Monthly Income', _fatherIncomeController, hint: 'e.g. 50000', required: false, check: (v) => Check.number(v, min: 0), typing: Typing.money),
                       const SizedBox(height: 12),
-                      _buildTextField('Contact Number *', _fatherContactController),
+                      _buildPhone('Contact Number', _fatherContactController),
                       const SizedBox(height: 12),
-                      _buildTextField('Email', _fatherEmailController, required: false),
+                      _buildTextField('Email', _fatherEmailController, required: false, check: (v) => Check.email(v, required: false), keyboardType: TextInputType.emailAddress),
                     ],
                   ),
                 ),
@@ -602,19 +726,19 @@ class _AddStudentDialogState extends State<AddStudentDialog> {
                         ],
                       ),
                       const SizedBox(height: 16),
-                      _buildTextField('Name *', _motherNameController),
+                      _buildTextField('Name', _motherNameController, required: false, check: (v) => Check.name(v, required: false), typing: Typing.name),
                       const SizedBox(height: 12),
                       _buildDropdown('Occupation', ['Homemaker', 'Service', 'Business', 'Other'], _motherOccupation, (v) => setState(() => _motherOccupation = v), required: false),
                       if (_motherOccupation == 'Other') ...[
                         const SizedBox(height: 12),
-                        _buildTextField('Specify Occupation', _motherOccupationOtherController),
+                        _buildTextField('Specify Occupation', _motherOccupationOtherController, required: false),
                       ],
                       const SizedBox(height: 12),
-                      _buildTextField('Monthly Income', _motherIncomeController, hint: 'e.g. 50000', required: false),
+                      _buildTextField('Monthly Income', _motherIncomeController, hint: 'e.g. 50000', required: false, check: (v) => Check.number(v, min: 0), typing: Typing.money),
                       const SizedBox(height: 12),
-                      _buildTextField('Contact Number *', _motherContactController),
+                      _buildPhone('Contact Number', _motherContactController),
                       const SizedBox(height: 12),
-                      _buildTextField('Email', _motherEmailController, required: false),
+                      _buildTextField('Email', _motherEmailController, required: false, check: (v) => Check.email(v, required: false), keyboardType: TextInputType.emailAddress),
                     ],
                   ),
                 ),
@@ -653,7 +777,7 @@ class _AddStudentDialogState extends State<AddStudentDialog> {
           Flex(
             direction: isWide ? Axis.horizontal : Axis.vertical,
             children: [
-              Expanded(flex: isWide ? 1 : 0, child: _buildDropdown('Batch *', ['2023-2027', '2024-2028', '2025-2029'], _batch, (v) => setState(() => _batch = v))),
+              Expanded(flex: isWide ? 1 : 0, child: _buildDropdown('Batch *', _batchOptions, _batch, (v) => setState(() => _batch = v))),
               if (isWide) const SizedBox(width: 16),
               if (!isWide) const SizedBox(height: 16),
               Expanded(flex: isWide ? 1 : 0, child: _buildDropdown('Session *', _sessions, _session, (v) => setState(() => _session = v))),
@@ -663,7 +787,7 @@ class _AddStudentDialogState extends State<AddStudentDialog> {
           Flex(
             direction: isWide ? Axis.horizontal : Axis.vertical,
             children: [
-              Expanded(flex: isWide ? 1 : 0, child: _buildDropdown('Current Semester *', ['Semester 1', 'Semester 2', 'Semester 3', 'Semester 4'], _currentSemester, (v) => setState(() => _currentSemester = v))),
+              Expanded(flex: isWide ? 1 : 0, child: _buildDropdown('Current Semester *', _semesterOptions, _currentSemester, (v) => setState(() => _currentSemester = v))),
               if (isWide) const SizedBox(width: 16),
               if (!isWide) const SizedBox(height: 16),
               Expanded(flex: isWide ? 1 : 0, child: _buildDropdown('Student Status *', ['Active', 'On Leave', 'Graduated', 'Suspended'], _studentStatus, (v) => setState(() => _studentStatus = v ?? 'Active'))),
@@ -702,6 +826,53 @@ class _AddStudentDialogState extends State<AddStudentDialog> {
               ),
             ],
           ),
+          const SizedBox(height: 24),
+          const Text('University Records (optional)', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600)),
+          const SizedBox(height: 4),
+          const Text('Copy these from the university\'s own system if you have them. Left blank, CGPA, credits and fee due are '
+              'worked out from the semester results and fee sectors.',
+              style: TextStyle(fontSize: 12, color: AppColors.textSecondary)),
+          const SizedBox(height: 12),
+          Flex(
+            direction: isWide ? Axis.horizontal : Axis.vertical,
+            children: [
+              Expanded(flex: isWide ? 1 : 0, child: _buildTextField('CGPA', _cgpaController, required: false, check: (v) => Check.number(v, min: 0, max: 5), typing: Typing.decimal)),
+              if (isWide) const SizedBox(width: 16),
+              if (!isWide) const SizedBox(height: 16),
+              Expanded(flex: isWide ? 1 : 0, child: _buildTextField('Credits Completed', _creditsController, required: false, check: (v) => Check.number(v, min: 0), typing: Typing.decimal)),
+              if (isWide) const SizedBox(width: 16),
+              if (!isWide) const SizedBox(height: 16),
+              Expanded(flex: isWide ? 1 : 0, child: _buildTextField('Fee Due', _feeDueController, required: false, check: (v) => Check.number(v, min: 0), typing: Typing.money)),
+            ],
+          ),
+          const SizedBox(height: 16),
+          const Text('Student ID Card Expiry', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
+          const SizedBox(height: 8),
+          InkWell(
+            onTap: () async {
+              final picked = await showDatePicker(
+                context: context,
+                initialDate: _idExpiry ?? DateTime(DateTime.now().year + 4, 12, 31),
+                firstDate: DateTime(2000),
+                lastDate: DateTime(2100),
+              );
+              if (picked != null) setState(() => _idExpiry = picked);
+            },
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+              decoration: BoxDecoration(border: Border.all(color: AppColors.border), borderRadius: BorderRadius.circular(12)),
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Text(
+                    _idExpiry != null ? '${_idExpiry!.day}/${_idExpiry!.month}/${_idExpiry!.year}' : 'Select Date (optional)',
+                    style: TextStyle(color: _idExpiry != null ? AppColors.textPrimary : AppColors.textSecondary),
+                  ),
+                  const Icon(Icons.calendar_today_outlined, size: 18, color: AppColors.textSecondary),
+                ],
+              ),
+            ),
+          ),
         ],
       ),
     );
@@ -736,17 +907,17 @@ class _AddStudentDialogState extends State<AddStudentDialog> {
               Expanded(flex: isWide ? 1 : 0, child: _buildDropdown('Passing Year', List.generate(10, (i) => (DateTime.now().year - i).toString()), _sscPassingYear, (v) => setState(() => _sscPassingYear = v), required: false)),
               if (isWide) const SizedBox(width: 16),
               if (!isWide) const SizedBox(height: 12),
-              Expanded(flex: isWide ? 1 : 0, child: _buildTextField('GPA', _sscGpaController, required: false)),
+              Expanded(flex: isWide ? 1 : 0, child: _buildTextField('GPA', _sscGpaController, required: false, check: (v) => Check.number(v, min: 0, max: 5), typing: Typing.decimal)),
             ],
           ),
           const SizedBox(height: 12),
           Flex(
             direction: isWide ? Axis.horizontal : Axis.vertical,
             children: [
-              Expanded(flex: isWide ? 1 : 0, child: _buildTextField('Roll Number', _sscRollController, required: false)),
+              Expanded(flex: isWide ? 1 : 0, child: _buildTextField('Roll Number', _sscRollController, required: false, check: Check.digits, typing: Typing.digits)),
               if (isWide) const SizedBox(width: 16),
               if (!isWide) const SizedBox(height: 12),
-              Expanded(flex: isWide ? 1 : 0, child: _buildTextField('Registration Number', _sscRegController, required: false)),
+              Expanded(flex: isWide ? 1 : 0, child: _buildTextField('Registration Number', _sscRegController, required: false, check: Check.digits, typing: Typing.digits)),
             ],
           ),
           const SizedBox(height: 32),
@@ -774,17 +945,17 @@ class _AddStudentDialogState extends State<AddStudentDialog> {
               Expanded(flex: isWide ? 1 : 0, child: _buildDropdown('Passing Year', List.generate(10, (i) => (DateTime.now().year - i).toString()), _hscPassingYear, (v) => setState(() => _hscPassingYear = v), required: false)),
               if (isWide) const SizedBox(width: 16),
               if (!isWide) const SizedBox(height: 12),
-              Expanded(flex: isWide ? 1 : 0, child: _buildTextField('GPA', _hscGpaController, required: false)),
+              Expanded(flex: isWide ? 1 : 0, child: _buildTextField('GPA', _hscGpaController, required: false, check: (v) => Check.number(v, min: 0, max: 5), typing: Typing.decimal)),
             ],
           ),
           const SizedBox(height: 12),
           Flex(
             direction: isWide ? Axis.horizontal : Axis.vertical,
             children: [
-              Expanded(flex: isWide ? 1 : 0, child: _buildTextField('Roll Number', _hscRollController, required: false)),
+              Expanded(flex: isWide ? 1 : 0, child: _buildTextField('Roll Number', _hscRollController, required: false, check: Check.digits, typing: Typing.digits)),
               if (isWide) const SizedBox(width: 16),
               if (!isWide) const SizedBox(height: 12),
-              Expanded(flex: isWide ? 1 : 0, child: _buildTextField('Registration Number', _hscRegController, required: false)),
+              Expanded(flex: isWide ? 1 : 0, child: _buildTextField('Registration Number', _hscRegController, required: false, check: Check.digits, typing: Typing.digits)),
             ],
           ),
         ],
@@ -875,21 +1046,21 @@ class _AddStudentDialogState extends State<AddStudentDialog> {
                           padding: const EdgeInsets.all(16),
                           child: Column(
                             children: [
-                              _buildDropdown('Semester Name *', ['Semester 1', 'Semester 2', 'Semester 3', 'Semester 4', 'Semester 5', 'Semester 6', 'Semester 7', 'Semester 8'], name, (v) => setState(() => sem['semesterName'] = v)),
+                              _buildDropdown('Semester Name *', _semesterOptions, name, (v) => setState(() => sem['semesterName'] = v)),
                               const SizedBox(height: 12),
                               Row(
                                 children: [
-                                  Expanded(child: _buildTextField('Credit Taken *', sem['creditTaken'])),
+                                  Expanded(child: _buildTextField('Credit Taken *', sem['creditTaken'], check: (v) => Check.number(v, label: 'Credit taken', required: true, min: 0), typing: Typing.decimal)),
                                   const SizedBox(width: 12),
-                                  Expanded(child: _buildTextField('Credit Completed *', sem['creditCompleted'])),
+                                  Expanded(child: _buildTextField('Credit Completed *', sem['creditCompleted'], check: (v) => Check.number(v, label: 'Credit completed', required: true, min: 0), typing: Typing.decimal)),
                                 ],
                               ),
                               const SizedBox(height: 12),
                               Row(
                                 children: [
-                                  Expanded(child: _buildTextField('Courses Completed *', sem['coursesCompleted'])),
+                                  Expanded(child: _buildTextField('Courses Completed *', sem['coursesCompleted'], check: (v) => Check.number(v, label: 'Courses completed', required: true, min: 0, whole: true), typing: Typing.digits)),
                                   const SizedBox(width: 12),
-                                  Expanded(child: _buildTextField('SGPA *', sem['sgpa'])),
+                                  Expanded(child: _buildTextField('SGPA *', sem['sgpa'], check: (v) => Check.number(v, label: 'SGPA', required: true, min: 0, max: 5), typing: Typing.decimal)),
                                 ],
                               ),
                             ],
@@ -975,9 +1146,9 @@ class _AddStudentDialogState extends State<AddStudentDialog> {
                       const SizedBox(height: 12),
                       Row(
                         children: [
-                          Expanded(child: _buildTextField('Total Charge *', fee['totalCharge'])),
+                          Expanded(child: _buildTextField('Total Charge *', fee['totalCharge'], check: (v) => Check.number(v, label: 'Total charge', required: true, min: 0), typing: Typing.decimal)),
                           const SizedBox(width: 12),
-                          Expanded(child: _buildTextField('Paid Amount *', fee['paidAmount'])),
+                          Expanded(child: _buildTextField('Paid Amount *', fee['paidAmount'], check: (v) => Check.number(v, label: 'Paid amount', required: true, min: 0), typing: Typing.decimal)),
                         ],
                       ),
                     ],
@@ -1022,9 +1193,9 @@ class _AddStudentDialogState extends State<AddStudentDialog> {
                   padding: const EdgeInsets.only(bottom: 12),
                   child: Row(
                     children: [
-                      Expanded(flex: 2, child: _buildDropdown('Type', ['Merit Scholarship', 'Need-based Waiver', 'Sibling Waiver', 'Other'], w['type'], (v) => setState(() => w['type'] = v))),
+                      Expanded(flex: 2, child: _buildDropdown('Type *', ['Merit Scholarship', 'Need-based Waiver', 'Sibling Waiver', 'Other'], w['type'], (v) => setState(() => w['type'] = v))),
                       const SizedBox(width: 12),
-                      Expanded(flex: 1, child: _buildTextField('Amount', w['amount'])),
+                      Expanded(flex: 1, child: _buildTextField('Amount *', w['amount'], check: (v) => Check.number(v, label: 'Amount', required: true, min: 0), typing: Typing.decimal)),
                       IconButton(
                         icon: const Icon(Icons.delete_outline, color: Colors.red),
                         onPressed: () => setState(() => _waivers.removeAt(index)),
@@ -1040,7 +1211,9 @@ class _AddStudentDialogState extends State<AddStudentDialog> {
   }
 
   // --- Helpers ---
-  Widget _buildTextField(String label, TextEditingController controller, {bool required = true, String? hint, int maxLines = 1, TextInputType keyboardType = TextInputType.text}) {
+  Widget _buildTextField(String label, TextEditingController controller, {bool required = true, String? hint, int maxLines = 1, TextInputType? keyboardType,
+      String? Function(String?)? check, List<TextInputFormatter>? typing}) {
+    final name = label.split(' *').first;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -1050,15 +1223,27 @@ class _AddStudentDialogState extends State<AddStudentDialog> {
           controller: controller,
           maxLines: maxLines,
           keyboardType: keyboardType,
-          decoration: _inputDecoration(hint ?? ''),
-          validator: required ? (v) => v == null || v.trim().isEmpty ? 'Required field' : null : null,
+          inputFormatters: typing,
+          autovalidateMode: AutovalidateMode.onUnfocus,
+          decoration: _inputDecoration(hint ?? '').copyWith(errorMaxLines: 1),
+          validator: check ?? (v) => Check.text(v, name, required: required),
         ),
       ],
     );
   }
 
+  Widget _buildPhone(String label, TextEditingController controller) => Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(label, style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
+          const SizedBox(height: 8),
+          PhoneField(controller: controller, decoration: _inputDecoration('')),
+        ],
+      );
+
   Widget _buildDropdown(String label, List<String> options, String? value, ValueChanged<String?> onChanged, {bool required = true}) {
-    final uniqueOptions = options.toSet().toList();
+    // A saved value outside the usual options stays selectable (edit mode).
+    final uniqueOptions = {...options, if (value != null && value.trim().isNotEmpty) value}.toList();
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -1071,7 +1256,7 @@ class _AddStudentDialogState extends State<AddStudentDialog> {
           items: uniqueOptions.map((o) => DropdownMenuItem(value: o, child: Text(o, style: const TextStyle(fontSize: 14), overflow: TextOverflow.ellipsis))).toList(),
           onChanged: onChanged,
           isExpanded: true,
-          validator: required ? (v) => v == null ? 'Required field' : null : null,
+          validator: required ? (v) => v == null ? '${label.split(' *').first} is required.' : null : null,
         ),
       ],
     );

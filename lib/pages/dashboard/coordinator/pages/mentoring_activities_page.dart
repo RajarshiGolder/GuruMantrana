@@ -6,6 +6,7 @@ import '../../../../core/session/app_session.dart';
 import '../../shared/mentoring_widgets.dart';
 import '../../shared/mentoring_lists.dart';
 import '../../shared/summary_stat_card.dart';
+import '../../shared/list_preset.dart';
 
 /// Department view of mentoring: counselling requests and meetings between
 /// mentors and students, limited to the coordinator's department.
@@ -17,12 +18,17 @@ class MentoringActivitiesPage extends StatefulWidget {
 }
 
 class _MentoringActivitiesPageState extends State<MentoringActivitiesPage> {
+  ListPreset? _preset = DashboardNav.take('Mentoring Activities');
   final _requests = MentoringService().streamRequests();
   final _meetings = MentoringService().streamMeetings();
   bool _showMeetings = false;
 
   @override
   Widget build(BuildContext context) {
+    void show(bool meetings, [Map<String, String> f = const {}]) => setState(() {
+          _showMeetings = meetings;
+          _preset = ListPreset(f);
+        });
     final dept = AppSession().departmentName;
     return SingleChildScrollView(
       child: Column(
@@ -46,18 +52,15 @@ class _MentoringActivitiesPageState extends State<MentoringActivitiesPage> {
                     LayoutBuilder(
                       builder: (context, constraints) {
                         final count = constraints.maxWidth >= 1024 ? 4 : (constraints.maxWidth >= 600 ? 2 : 1);
-                        return GridView.count(
-                          crossAxisCount: count,
-                          shrinkWrap: true,
-                          physics: const NeverScrollableScrollPhysics(),
-                          crossAxisSpacing: 16,
-                          mainAxisSpacing: 16,
-                          childAspectRatio: 1.8,
+                        return GridView(
+  gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(crossAxisCount: count, crossAxisSpacing: 12, mainAxisSpacing: 12, mainAxisExtent: SummaryStatCard.height),
+  shrinkWrap: true,
+  physics: const NeverScrollableScrollPhysics(),
                           children: [
-                            SummaryStatCard(title: 'Counselling Requests', value: '${requests.length}', icon: Icons.question_answer_outlined),
-                            SummaryStatCard(title: 'Awaiting Mentor', value: '$pending', icon: Icons.hourglass_empty),
-                            SummaryStatCard(title: 'Upcoming Meetings', value: '$upcoming', icon: Icons.event_outlined),
-                            SummaryStatCard(title: 'Completed Meetings', value: '$completed', icon: Icons.task_alt_outlined),
+                            SummaryStatCard(title: 'Counselling Requests', value: '${requests.length}', icon: Icons.question_answer_outlined, onTap: () => show(false)),
+                            SummaryStatCard(title: 'Awaiting Mentor', value: '$pending', icon: Icons.hourglass_empty, onTap: () => show(false, {PresetKey.status: CounsellingStatus.pending})),
+                            SummaryStatCard(title: 'Upcoming Meetings', value: '$upcoming', icon: Icons.event_outlined, onTap: () => show(true, {PresetKey.status: MeetingStatus.scheduled})),
+                            SummaryStatCard(title: 'Completed Meetings', value: '$completed', icon: Icons.task_alt_outlined, onTap: () => show(true, {PresetKey.status: MeetingStatus.completed})),
                           ],
                         );
                       },
@@ -69,13 +72,14 @@ class _MentoringActivitiesPageState extends State<MentoringActivitiesPage> {
                         ButtonSegment(value: true, label: Text('Meetings'), icon: Icon(Icons.event_outlined)),
                       ],
                       selected: {_showMeetings},
-                      onSelectionChanged: (s) => setState(() => _showMeetings = s.first),
+                      onSelectionChanged: (s) => show(s.first),
                     ),
                     const SizedBox(height: 24),
                     if (_showMeetings)
                       filterableMeetings(
                         meetings,
                         key: const ValueKey('meetings'),
+                        preset: _preset,
                         showMentor: true,
                         builder: (context, shown) => MentoringSection(
                           title: 'Meetings',
@@ -87,6 +91,7 @@ class _MentoringActivitiesPageState extends State<MentoringActivitiesPage> {
                       filterableRequests(
                         requests,
                         key: const ValueKey('requests'),
+                        preset: _preset,
                         showMentor: true,
                         builder: (context, shown) => MentoringSection(
                           title: 'Counselling Requests',

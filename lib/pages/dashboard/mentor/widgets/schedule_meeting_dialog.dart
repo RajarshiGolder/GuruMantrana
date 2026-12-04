@@ -1,5 +1,7 @@
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart';
+import '../../../../core/widgets/notice.dart';
+import '../../../../core/forms/input_checks.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import '../../../../core/constants/app_colors.dart';
 import '../../../../core/models/mentoring_models.dart';
@@ -69,8 +71,13 @@ class _ScheduleMeetingDialogState extends State<ScheduleMeetingDialog> {
   }
 
   Future<void> _submit() async {
-    if (_studentDocId == null || _date == null || _time == null) {
-      showResult(context, 'Choose a student, a date and a time.', error: true);
+    if (warnFirst(context, [
+      _studentDocId == null ? 'Mentee is required.' : null,
+      Check.text(_title.text, 'Title', max: 120),
+      _date == null ? 'Date is required.' : null,
+      _time == null ? 'Time is required.' : null,
+      if (_mode == 'Online') Check.link(_location.text, label: 'Meeting link'),
+    ])) {
       return;
     }
     final when = DateTime(_date!.year, _date!.month, _date!.day, _time!.hour, _time!.minute);

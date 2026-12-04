@@ -1,8 +1,10 @@
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart';
+import '../../core/widgets/app_logo.dart';
 import '../../core/constants/app_colors.dart';
 import '../../core/widgets/geometric_background.dart';
 import '../dashboard/shared/summary_stat_card.dart';
+import '../dashboard/shared/filterable_list.dart';
 import 'models/guardian_models.dart';
 
 /// Read-only view of a student for their guardian.
@@ -44,12 +46,7 @@ class _GuardianGuestProfilePageState extends State<GuardianGuestProfilePage> {
                 ),
                 child: Row(
                   children: [
-                    Container(
-                      width: 36,
-                      height: 36,
-                      decoration: BoxDecoration(color: AppColors.accent, borderRadius: BorderRadius.circular(10)),
-                      child: const Icon(Icons.school, color: AppColors.textPrimary, size: 20),
-                    ),
+                    const AppLogo(size: 40),
                     const SizedBox(width: 12),
                     const Expanded(
                       child: Text(
@@ -211,22 +208,20 @@ class _GuardianGuestProfilePageState extends State<GuardianGuestProfilePage> {
         LayoutBuilder(
           builder: (context, constraints) {
             final columns = constraints.maxWidth >= 1024 ? 4 : (constraints.maxWidth >= 600 ? 2 : 1);
-            return GridView.count(
-              crossAxisCount: columns,
-              shrinkWrap: true,
-              physics: const NeverScrollableScrollPhysics(),
-              crossAxisSpacing: 16.0,
-              mainAxisSpacing: 16.0,
-              childAspectRatio: columns == 1 ? 3.2 : 1.8,
+            return GridView(
+  gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(crossAxisCount: columns, crossAxisSpacing: 12, mainAxisSpacing: 12, mainAxisExtent: SummaryStatCard.height),
+  shrinkWrap: true,
+  physics: const NeverScrollableScrollPhysics(),
               children: [
                 SummaryStatCard(
                   title: 'Average Grade Point',
                   value: avg == null ? 'No grades yet' : avg.toStringAsFixed(2),
                   icon: Icons.school_outlined,
+                  onTap: () => setState(() => _activeTab = 1),
                 ),
-                SummaryStatCard(title: 'Graded Courses', value: '${profile.grades.length}', icon: Icons.grade_outlined),
-                SummaryStatCard(title: 'Mentor', value: profile.mentor?.name ?? 'Not assigned', icon: Icons.person_outline),
-                SummaryStatCard(title: 'Mentoring Meetings', value: '${profile.meetings.length} completed', icon: Icons.event_available_outlined),
+                SummaryStatCard(title: 'Graded Courses', value: '${profile.grades.length}', icon: Icons.grade_outlined, onTap: () => setState(() => _activeTab = 1)),
+                SummaryStatCard(title: 'Mentor', value: profile.mentor?.name ?? 'Not assigned', icon: Icons.person_outline, onTap: () => setState(() => _activeTab = 2)),
+                SummaryStatCard(title: 'Mentoring Meetings', value: '${profile.meetings.length} completed', icon: Icons.event_available_outlined, onTap: () => setState(() => _activeTab = 3)),
               ],
             );
           },
@@ -247,6 +242,29 @@ class _GuardianGuestProfilePageState extends State<GuardianGuestProfilePage> {
             ],
           ),
         ),
+        // Messages the mentor sent to the guardians.
+        if (profile.notices.isNotEmpty) ...[
+          const SizedBox(height: 24),
+          const Text('Messages from the Mentor', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w600, color: AppColors.textPrimary)),
+          const SizedBox(height: 12),
+          for (final n in profile.notices)
+            Container(
+              width: double.infinity,
+              margin: const EdgeInsets.only(bottom: 12),
+              padding: const EdgeInsets.all(20),
+              decoration: _card,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(n.subject.isEmpty ? 'Message' : n.subject, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 15)),
+                  Text('${n.mentorName} • ${n.sentAt.day}/${n.sentAt.month}/${n.sentAt.year}',
+                      style: const TextStyle(fontSize: 12, color: AppColors.textSecondary)),
+                  const SizedBox(height: 8),
+                  Text(n.body, style: const TextStyle(fontSize: 13, height: 1.4)),
+                ],
+              ),
+            ),
+        ],
       ],
     );
   }
@@ -254,13 +272,27 @@ class _GuardianGuestProfilePageState extends State<GuardianGuestProfilePage> {
   // --- Course grades ---
   Widget _buildGradesTab(GuardianStudentProfile profile) {
     if (profile.grades.isEmpty) return _emptyCard('No course grades have been published yet.');
-    return ListView.separated(
+    return FilterableList<GuardianCourseGrade>(
+      items: profile.grades,
+      searchHint: 'Search course',
+      searchText: (g) => '${g.courseCode} ${g.courseName}',
+      filters: [
+        ListFilter('Session', (g) => g.session),
+        ListFilter('Grade', (g) => g.letter),
+      ],
+      sorts: [
+        ListSort('Course', (g) => '${g.courseCode} ${g.courseName}'),
+        ListSort('Grade point (highest first)', (g) => g.point, descending: true),
+        ListSort('Grade point (lowest first)', (g) => g.point),
+        ListSort('Session', (g) => g.session),
+      ],
+      builder: (context, grades) => ListView.separated(
       shrinkWrap: true,
       physics: const NeverScrollableScrollPhysics(),
-      itemCount: profile.grades.length,
+      itemCount: grades.length,
       separatorBuilder: (context, index) => const SizedBox(height: 12),
       itemBuilder: (context, index) {
-        final g = profile.grades[index];
+        final g = grades[index];
         return Container(
           padding: const EdgeInsets.all(18),
           decoration: _card.copyWith(borderRadius: BorderRadius.circular(16)),
@@ -297,6 +329,7 @@ class _GuardianGuestProfilePageState extends State<GuardianGuestProfilePage> {
           ),
         );
       },
+      ),
     );
   }
 
@@ -345,13 +378,23 @@ class _GuardianGuestProfilePageState extends State<GuardianGuestProfilePage> {
   // --- Mentoring meetings ---
   Widget _buildMeetingsTab(GuardianStudentProfile profile) {
     if (profile.meetings.isEmpty) return _emptyCard('No mentoring meetings have been completed yet.');
-    return ListView.separated(
+    return FilterableList<GuardianMeeting>(
+      items: profile.meetings,
+      searchHint: 'Search meetings',
+      searchText: (m) => '${m.title} ${m.agreedActions}',
+      filters: [ListFilter('Mode', (m) => m.mode)],
+      sorts: [
+        ListSort('Latest first', (m) => m.dateTime, descending: true),
+        ListSort('Oldest first', (m) => m.dateTime),
+        ListSort('Title', (m) => m.title),
+      ],
+      builder: (context, meetings) => ListView.separated(
       shrinkWrap: true,
       physics: const NeverScrollableScrollPhysics(),
-      itemCount: profile.meetings.length,
+      itemCount: meetings.length,
       separatorBuilder: (context, index) => const SizedBox(height: 12),
       itemBuilder: (context, index) {
-        final m = profile.meetings[index];
+        final m = meetings[index];
         return Container(
           padding: const EdgeInsets.all(18),
           decoration: _card,
@@ -374,6 +417,7 @@ class _GuardianGuestProfilePageState extends State<GuardianGuestProfilePage> {
           ),
         );
       },
+      ),
     );
   }
 

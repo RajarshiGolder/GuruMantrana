@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:math';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
@@ -11,9 +12,10 @@ import '../models/section_models.dart';
 ///
 /// Guardians do not sign in, so they cannot read the protected student
 /// records. Instead each card is stored under a key made from the Student ID
-/// and date of birth: a guardian can open a card only by knowing both, and
-/// cards cannot be listed. Staff refresh a card whenever the information on
-/// it changes.
+/// and the student's random guardian access code (given to the guardian by
+/// the university): a guardian can open a card only by knowing both, the
+/// code cannot be guessed, and cards cannot be listed. Staff refresh a card
+/// whenever the information on it changes.
 class GuardianCardService {
   static final GuardianCardService _instance = GuardianCardService._internal();
   factory GuardianCardService() => _instance;
@@ -22,15 +24,31 @@ class GuardianCardService {
   static const collection = 'guardianCards';
   final FirebaseFirestore _firestore = FirebaseFirestore.instance;
 
-  /// The card key for a Student ID and date of birth.
-  static String keyFor(String studentId, DateTime dateOfBirth) {
-    String two(int n) => n.toString().padLeft(2, '0');
-    final dob = '${dateOfBirth.year}-${two(dateOfBirth.month)}-${two(dateOfBirth.day)}';
-    return sha256.convert(utf8.encode('${studentId.trim().toUpperCase()}|$dob')).toString();
+  /// Letters and digits that cannot be mistaken for each other (no 0/O, 1/I).
+  static const _codeAlphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  static const codeLength = 8;
+
+  /// A new random guardian access code (32^8, about a trillion values).
+  static String newCode() {
+    final rng = Random.secure();
+    return List.generate(codeLength, (_) => _codeAlphabet[rng.nextInt(_codeAlphabet.length)]).join();
   }
 
+  /// A typed code without spaces or dashes, in capitals.
+  static String normalizeCode(String code) => code.toUpperCase().replaceAll(RegExp(r'[^A-Z0-9]'), '');
+
+  /// "K7QM4XPA" → "K7QM-4XPA", easier to read out and type.
+  static String formatCode(String code) {
+    final c = normalizeCode(code);
+    return c.length == codeLength ? '${c.substring(0, 4)}-${c.substring(4)}' : c;
+  }
+
+  /// The card key for a Student ID and guardian access code.
+  static String keyFor(String studentId, String code) =>
+      sha256.convert(utf8.encode('${studentId.trim().toUpperCase()}|code:${normalizeCode(code)}')).toString();
+
   /// Rebuilds the card of a student (or removes it when the student has no
-  /// ID or date of birth). Never throws: a failed refresh must not undo the
+  /// ID or guardian access code). Never throws: a failed refresh must not undo the
   /// action that triggered it.
   Future<void> refresh(String studentDocId) async {
     try {
@@ -43,10 +61,11 @@ class GuardianCardService {
           .get();
 
       final studentId = (student?['studentId'] as String?)?.trim() ?? '';
-      final dob = (student?['dateOfBirth'] as Timestamp?)?.toDate();
-      final key = student == null || studentId.isEmpty || dob == null ? null : keyFor(studentId, dob);
+      final code = (student?['guardianCode'] as String?) ?? '';
+      // Archived students have no card.
+      final key = student == null || student['archived'] == true || studentId.isEmpty || code.isEmpty ? null : keyFor(studentId, code);
 
-      // Remove cards under an old key (e.g. the ID or birth date changed).
+      // Remove cards under an old key (e.g. the ID changed or the code was regenerated).
       for (final card in stale.docs) {
         if (card.id != key) await card.reference.delete();
       }
@@ -74,6 +93,7 @@ class GuardianCardService {
       _mentor(student['assignedMentorId'] as String?, universityId),
       _grades(studentDocId, universityId),
       _meetings(studentDocId, universityId),
+      _notices(studentDocId, universityId),
     ]);
 
     String text(String key, [String fallback = '-']) {
@@ -94,7 +114,27 @@ class GuardianCardService {
       mentor: results[0] as GuardianMentor?,
       grades: results[1] as List<GuardianCourseGrade>,
       meetings: results[2] as List<GuardianMeeting>,
+      notices: results[3] as List<GuardianNotice>,
     );
+  }
+
+  /// The mentor's last 10 messages to the guardians.
+  Future<List<GuardianNotice>> _notices(String studentDocId, String? universityId) async {
+    final snap = await _firestore
+        .collection('guardianMessages')
+        .where('universityId', isEqualTo: universityId)
+        .where('studentDocId', isEqualTo: studentDocId)
+        .get();
+    final list = [
+      for (final d in snap.docs)
+        GuardianNotice(
+          sentAt: (d.data()['sentAt'] as Timestamp?)?.toDate() ?? DateTime.now(),
+          mentorName: '${d.data()['mentorName'] ?? 'Mentor'}',
+          subject: '${d.data()['subject'] ?? ''}',
+          body: '${d.data()['body'] ?? ''}',
+        ),
+    ]..sort((a, b) => b.sentAt.compareTo(a.sentAt));
+    return list.take(10).toList();
   }
 
   Future<GuardianMentor?> _mentor(String? mentorId, String? universityId) async {

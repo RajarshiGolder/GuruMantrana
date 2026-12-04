@@ -1,9 +1,11 @@
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart';
+import '../../../../core/widgets/skeleton.dart';
 import '../../../../core/constants/app_colors.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import '../../../../core/services/master_admin_service.dart';
 import '../../shared/summary_stat_card.dart';
+import '../../shared/list_preset.dart';
 import '../../shared/empty_state.dart';
 
 class MasterDashboardPage extends StatelessWidget {
@@ -44,18 +46,15 @@ class MasterDashboardPage extends StatelessWidget {
                       return LayoutBuilder(
                         builder: (context, constraints) {
                           int crossAxisCount = constraints.maxWidth >= 1024 ? 4 : (constraints.maxWidth >= 600 ? 2 : 1);
-                          return GridView.count(
-                            crossAxisCount: crossAxisCount,
-                            shrinkWrap: true,
-                            physics: const NeverScrollableScrollPhysics(),
-                            crossAxisSpacing: 16.0,
-                            mainAxisSpacing: 16.0,
-                            childAspectRatio: 2.0,
+                          return GridView(
+  gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(crossAxisCount: crossAxisCount, crossAxisSpacing: 12, mainAxisSpacing: 12, mainAxisExtent: SummaryStatCard.height),
+  shrinkWrap: true,
+  physics: const NeverScrollableScrollPhysics(),
                             children: [
-                              SummaryStatCard(title: 'Total Universities', value: totalUnis.toString(), icon: Icons.account_balance),
-                              SummaryStatCard(title: 'Active Universities', value: activeUnis.toString(), icon: Icons.check_circle_outline),
-                              SummaryStatCard(title: 'Total Employee Accounts', value: totalUsers.toString(), icon: Icons.people_alt_outlined),
-                              SummaryStatCard(title: 'Total Student Accounts', value: totalStudents.toString(), icon: Icons.school_outlined),
+                              SummaryStatCard(title: 'Total Universities', value: SummaryStatCard.of(uniSnapshot, '$totalUnis'), icon: Icons.account_balance, onTap: DashboardNav.tap(const ['Manage University'])),
+                              SummaryStatCard(title: 'Active Universities', value: SummaryStatCard.of(uniSnapshot, '$activeUnis'), icon: Icons.check_circle_outline, onTap: DashboardNav.tap(const ['Manage University'], {PresetKey.status: 'Active'})),
+                              SummaryStatCard(title: 'Total Employee Accounts', value: SummaryStatCard.of(userSnapshot, '$totalUsers'), icon: Icons.people_alt_outlined, onTap: DashboardNav.tap(const ['Manage University'])),
+                              SummaryStatCard(title: 'Total Student Accounts', value: SummaryStatCard.of(studentSnapshot, '$totalStudents'), icon: Icons.school_outlined, onTap: DashboardNav.tap(const ['Manage University'])),
                             ],
                           );
                         },
@@ -78,10 +77,10 @@ class MasterDashboardPage extends StatelessWidget {
 
   Widget _buildUniversityDirectory() {
     return Container(
-      padding: const EdgeInsets.all(24),
+      padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
         color: AppColors.inputBackground,
-        borderRadius: BorderRadius.circular(20),
+        borderRadius: BorderRadius.circular(14),
         border: Border.all(color: AppColors.containerBorder),
       ),
       child: Column(
@@ -90,7 +89,7 @@ class MasterDashboardPage extends StatelessWidget {
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              const Text('Recent University Registrations', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700)),
+              Flexible(child: Text('Recent University Registrations', style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700), overflow: TextOverflow.ellipsis)),
               TextButton(onPressed: () => onOpen('Manage University'), child: const Text('View All')),
             ],
           ),
@@ -99,10 +98,7 @@ class MasterDashboardPage extends StatelessWidget {
             stream: MasterAdminService().streamUniversities(),
             builder: (context, snapshot) {
               if (snapshot.connectionState == ConnectionState.waiting) {
-                return const Center(child: Padding(
-                  padding: EdgeInsets.all(32.0),
-                  child: CircularProgressIndicator(),
-                ));
+                return const SkeletonTable();
               }
               
               final docs = snapshot.data?.docs ?? [];

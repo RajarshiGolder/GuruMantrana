@@ -1,7 +1,9 @@
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart';
+import '../../../../core/widgets/notice.dart';
+import '../../../../core/forms/input_checks.dart';
+import '../../../../core/widgets/skeleton.dart';
 import '../../shared/filterable_list.dart';
-import '../../../../core/models/assessment_models.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import '../../../../core/constants/app_colors.dart';
 import '../../../../core/services/university_admin_service.dart';
@@ -9,6 +11,7 @@ import '../../../../core/auth/rbac_models.dart';
 import '../../../../core/auth/rbac_service.dart';
 import '../../shared/admin_page_header.dart';
 import '../../shared/empty_state.dart';
+import '../../shared/mentoring_widgets.dart';
 
 class AcademicManagementPage extends StatefulWidget {
   const AcademicManagementPage({super.key});
@@ -51,7 +54,8 @@ class _AcademicManagementPageState extends State<AcademicManagementPage> {
                 ),
                 ElevatedButton(
                   onPressed: isSubmitting ? null : () async {
-                    if (nameController.text.trim().isNotEmpty && idController.text.trim().isNotEmpty) {
+                    if (warnFirst(context, [Check.code(idController.text, label: 'Department ID'), Check.text(nameController.text, 'Department name', max: 120)])) return;
+                    {
                       setState(() => isSubmitting = true);
                       try {
                         await UniversityAdminService().createDepartment(
@@ -66,7 +70,7 @@ class _AcademicManagementPageState extends State<AcademicManagementPage> {
                         }
                       } catch (e) {
                         if (context.mounted) {
-                          ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.toString().replaceFirst('Exception: ', ''))));
+                          showProblem(context, e.toString().replaceFirst('Exception: ', ''));
                         }
                       } finally {
                         if (context.mounted) setState(() => isSubmitting = false);
@@ -105,7 +109,8 @@ class _AcademicManagementPageState extends State<AcademicManagementPage> {
                 ),
                 ElevatedButton(
                   onPressed: isSubmitting ? null : () async {
-                    if (nameController.text.trim().isNotEmpty) {
+                    if (warnFirst(context, [Check.text(nameController.text, 'Program name', max: 120)])) return;
+                    {
                       setState(() => isSubmitting = true);
                       try {
                         await UniversityAdminService().createAcademicProgram(nameController.text.trim());
@@ -117,7 +122,7 @@ class _AcademicManagementPageState extends State<AcademicManagementPage> {
                         }
                       } catch (e) {
                         if (context.mounted) {
-                          ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.toString().replaceFirst('Exception: ', ''))));
+                          showProblem(context, e.toString().replaceFirst('Exception: ', ''));
                         }
                       } finally {
                         if (context.mounted) setState(() => isSubmitting = false);
@@ -156,7 +161,8 @@ class _AcademicManagementPageState extends State<AcademicManagementPage> {
                 ),
                 ElevatedButton(
                   onPressed: isSubmitting ? null : () async {
-                    if (nameController.text.trim().isNotEmpty) {
+                    if (warnFirst(context, [Check.text(nameController.text, 'Session name', max: 60)])) return;
+                    {
                       setState(() => isSubmitting = true);
                       try {
                         await UniversityAdminService().createAcademicSession(nameController.text.trim());
@@ -168,7 +174,7 @@ class _AcademicManagementPageState extends State<AcademicManagementPage> {
                         }
                       } catch (e) {
                         if (context.mounted) {
-                          ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.toString().replaceFirst('Exception: ', ''))));
+                          showProblem(context, e.toString().replaceFirst('Exception: ', ''));
                         }
                       } finally {
                         if (context.mounted) setState(() => isSubmitting = false);
@@ -240,7 +246,7 @@ class _AcademicManagementPageState extends State<AcademicManagementPage> {
                       }
                     } catch (e) {
                       if (dialogContext.mounted) {
-                        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Failed to delete: ${e.toString().replaceFirst('Exception: ', '')}')));
+                        showProblem(context, 'Failed to delete: ${e.toString().replaceFirst('Exception: ', '')}');
                         setState(() => isSubmitting = false);
                       }
                     }
@@ -254,7 +260,13 @@ class _AcademicManagementPageState extends State<AcademicManagementPage> {
                 ),
                 if (RbacService().can('academic', RbacAction.edit)) ElevatedButton(
                   onPressed: isSubmitting ? null : () async {
-                    if (nameController.text.trim().isNotEmpty) {
+                    if (warnFirst(context, [
+                      if (currentId != null) Check.code(idController.text, label: '$title ID'),
+                      Check.text(nameController.text, '$title name', max: 120),
+                    ])) {
+                      return;
+                    }
+                    {
                       setState(() => isSubmitting = true);
                       try {
                         if (type == 'dept') {
@@ -271,7 +283,7 @@ class _AcademicManagementPageState extends State<AcademicManagementPage> {
                         }
                       } catch (e) {
                         if (dialogContext.mounted) {
-                          ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Failed to update: ${e.toString().replaceFirst('Exception: ', '')}')));
+                          showProblem(context, 'Failed to update: ${e.toString().replaceFirst('Exception: ', '')}');
                           setState(() => isSubmitting = false);
                         }
                       }
@@ -290,7 +302,7 @@ class _AcademicManagementPageState extends State<AcademicManagementPage> {
   @override
   Widget build(BuildContext context) {
     return DefaultTabController(
-      length: 4,
+      length: 5,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -301,7 +313,7 @@ class _AcademicManagementPageState extends State<AcademicManagementPage> {
               const Expanded(
                 child: AdminPageHeader(
                   title: 'Academic Management',
-                  description: 'Configure university departments, degree programs and academic sessions. Courses are managed by department coordinators.',
+                  description: 'Configure university departments, degree programs, and academic sessions and semesters. Courses are decided by each department.',
                 ),
               ),
               if (RbacService().can('academic', RbacAction.create)) PopupMenuButton<String>(
@@ -385,8 +397,9 @@ class _AcademicManagementPageState extends State<AcademicManagementPage> {
               tabs: [
                 Tab(text: 'Departments'),
                 Tab(text: 'Academic Programs'),
-                Tab(text: 'Courses'),
-                Tab(text: 'Sessions & Semesters'),
+                Tab(text: 'Sessions'),
+                Tab(text: 'Semesters'),
+                Tab(text: 'Batches'),
               ],
             ),
           ),
@@ -397,8 +410,9 @@ class _AcademicManagementPageState extends State<AcademicManagementPage> {
               children: [
                 _buildDepartmentList(),
                 _buildProgramList(),
-                _buildCourseList(),
                 _buildSessionList(),
+                const AcademicListTab(collection: 'semesters'),
+                const AcademicListTab(collection: 'batches'),
               ],
             ),
           ),
@@ -411,7 +425,7 @@ class _AcademicManagementPageState extends State<AcademicManagementPage> {
     return StreamBuilder<QuerySnapshot>(
       stream: UniversityAdminService().streamDepartments(),
       builder: (context, snapshot) {
-        if (snapshot.connectionState == ConnectionState.waiting) return const Center(child: CircularProgressIndicator());
+        if (snapshot.connectionState == ConnectionState.waiting) return const SkeletonList();
         if (snapshot.hasError) return Center(child: Text('Error: ${snapshot.error}', style: const TextStyle(color: Colors.red)));
         
         final docs = snapshot.data?.docs ?? [];
@@ -434,10 +448,10 @@ SingleChildScrollView(
             children: [
               Container(
                 width: double.infinity,
-                padding: const EdgeInsets.all(24),
+                padding: const EdgeInsets.all(16),
                 decoration: BoxDecoration(
                   color: AppColors.inputBackground,
-                  borderRadius: BorderRadius.circular(20),
+                  borderRadius: BorderRadius.circular(14),
                   border: Border.all(color: AppColors.containerBorder),
                 ),
                 child: Column(
@@ -446,7 +460,7 @@ SingleChildScrollView(
                     Row(
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
-                        const Text('Registered Departments', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700, color: AppColors.textPrimary)),
+                        const Flexible(child: Text('Registered Departments', overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700, color: AppColors.textPrimary))),
                         Text('${docs.length} Total Departments', style: const TextStyle(fontSize: 12, color: AppColors.textSecondary, fontWeight: FontWeight.w600)),
                       ],
                     ),
@@ -523,7 +537,7 @@ SingleChildScrollView(
     return StreamBuilder<QuerySnapshot>(
       stream: UniversityAdminService().streamAcademicPrograms(),
       builder: (context, snapshot) {
-        if (snapshot.connectionState == ConnectionState.waiting) return const Center(child: CircularProgressIndicator());
+        if (snapshot.connectionState == ConnectionState.waiting) return const SkeletonList();
         if (snapshot.hasError) return Center(child: Text('Error: ${snapshot.error}', style: const TextStyle(color: Colors.red)));
         
         final docs = snapshot.data?.docs ?? [];
@@ -545,10 +559,10 @@ SingleChildScrollView(
             children: [
               Container(
                 width: double.infinity,
-                padding: const EdgeInsets.all(24),
+                padding: const EdgeInsets.all(16),
                 decoration: BoxDecoration(
                   color: AppColors.inputBackground,
-                  borderRadius: BorderRadius.circular(20),
+                  borderRadius: BorderRadius.circular(14),
                   border: Border.all(color: AppColors.containerBorder),
                 ),
                 child: Column(
@@ -602,104 +616,11 @@ SingleChildScrollView(
     );
   }
 
-  /// Read-only: courses and their mark distributions are created and edited
-  /// by department coordinators (Courses & Assessments).
-  Widget _buildCourseList() {
-    return StreamBuilder<QuerySnapshot>(
-      stream: UniversityAdminService().streamCourses(),
-      builder: (context, snapshot) {
-        if (snapshot.connectionState == ConnectionState.waiting) return const Center(child: CircularProgressIndicator());
-        if (snapshot.hasError) return Center(child: Text('Error: ${snapshot.error}', style: const TextStyle(color: Colors.red)));
-
-        final docs = [...?snapshot.data?.docs]
-          ..sort((a, b) => '${(a.data() as Map)['id']}'.compareTo('${(b.data() as Map)['id']}'));
-        if (docs.isEmpty) {
-          return _buildEmptyTab('Courses', Icons.subject_outlined, 'No courses yet. Department coordinators add courses from Courses & Assessments.');
-        }
-
-        return FilterableList<QueryDocumentSnapshot>(
-          fillHeight: true,
-          items: docs,
-          searchHint: 'Search course ID or name',
-          searchText: (d) => '${(d.data() as Map)['id'] ?? ''} ${(d.data() as Map)['name'] ?? ''}',
-          filters: [
-            ListFilter('Department', (d) => '${(d.data() as Map)['departmentName'] ?? 'No department'}'),
-            ListFilter('Type', (d) => (d.data() as Map)['courseType'] == null ? 'Not set' : CourseType.label('${(d.data() as Map)['courseType']}')),
-          ],
-          sorts: [
-            ListSort('Course ID', (d) => (d.data() as Map)['id'] as String?),
-            ListSort('Name', (d) => (d.data() as Map)['name'] as String?),
-            ListSort('Department', (d) => (d.data() as Map)['departmentName'] as String?),
-          ],
-          builder: (context, docs) => 
-SingleChildScrollView(
-          child: Container(
-            width: double.infinity,
-            padding: const EdgeInsets.all(24),
-            decoration: BoxDecoration(
-              color: AppColors.inputBackground,
-              borderRadius: BorderRadius.circular(20),
-              border: Border.all(color: AppColors.containerBorder),
-            ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const Text('Course Catalog', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700, color: AppColors.textPrimary)),
-                const SizedBox(height: 4),
-                const Text(
-                  'View only. Each department coordinator creates and edits their department\'s courses and mark distributions.',
-                  style: TextStyle(fontSize: 12, color: AppColors.textSecondary),
-                ),
-                const SizedBox(height: 16),
-                for (final doc in docs) ...[
-                  _courseRow(doc.data() as Map<String, dynamic>, doc.id),
-                  const Divider(height: 20),
-                ],
-              ],
-            ),
-          ),
-        ),
-        );
-      },
-    );
-  }
-
-  Widget _courseRow(Map<String, dynamic> data, String docId) {
-    final type = data['courseType'] as String?;
-    final dist = MarkDistribution.fromList(data['distribution']);
-    return Row(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Icon(type == CourseType.lab ? Icons.science_outlined : Icons.subject, size: 20, color: AppColors.textPrimary),
-        const SizedBox(width: 12),
-        Expanded(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text('${data['id'] ?? docId} — ${data['name'] ?? 'Course'}', style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 14)),
-              const SizedBox(height: 2),
-              Text(
-                [
-                  (data['departmentName'] as String?) ?? 'No department',
-                  type == null ? 'Type not set' : CourseType.label(type),
-                  dist.isEmpty
-                      ? 'No mark distribution'
-                      : dist.components.map((c) => '${c.name} ${formatMarks(c.marks)}').join(', '),
-                ].join(' • '),
-                style: const TextStyle(fontSize: 12, color: AppColors.textSecondary),
-              ),
-            ],
-          ),
-        ),
-      ],
-    );
-  }
-
   Widget _buildSessionList() {
     return StreamBuilder<QuerySnapshot>(
       stream: UniversityAdminService().streamAcademicSessions(),
       builder: (context, snapshot) {
-        if (snapshot.connectionState == ConnectionState.waiting) return const Center(child: CircularProgressIndicator());
+        if (snapshot.connectionState == ConnectionState.waiting) return const SkeletonList();
         if (snapshot.hasError) return Center(child: Text('Error: ${snapshot.error}', style: const TextStyle(color: Colors.red)));
         
         final docs = snapshot.data?.docs ?? [];
@@ -721,10 +642,10 @@ SingleChildScrollView(
             children: [
               Container(
                 width: double.infinity,
-                padding: const EdgeInsets.all(24),
+                padding: const EdgeInsets.all(16),
                 decoration: BoxDecoration(
                   color: AppColors.inputBackground,
-                  borderRadius: BorderRadius.circular(20),
+                  borderRadius: BorderRadius.circular(14),
                   border: Border.all(color: AppColors.containerBorder),
                 ),
                 child: Column(
@@ -778,17 +699,20 @@ SingleChildScrollView(
     );
   }
 
-  Widget _buildEmptyTab(String title, IconData icon, String emptyMessage) {
+  Widget _buildEmptyTab(String title, IconData icon, String emptyMessage) => buildEmptyAcademicTab(title, icon, emptyMessage);
+}
+
+Widget buildEmptyAcademicTab(String title, IconData icon, String emptyMessage) {
     return SingleChildScrollView(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Container(
             width: double.infinity,
-            padding: const EdgeInsets.all(24),
+            padding: const EdgeInsets.all(16),
             decoration: BoxDecoration(
               color: AppColors.inputBackground,
-              borderRadius: BorderRadius.circular(20),
+              borderRadius: BorderRadius.circular(14),
               border: Border.all(color: AppColors.containerBorder),
             ),
             child: Column(
@@ -803,6 +727,150 @@ SingleChildScrollView(
           const SizedBox(height: 48),
         ],
       ),
+    );
+}
+
+/// The Semesters or Batches tab: each university sets its own, and the
+/// student form offers exactly these. Semesters keep their order.
+class AcademicListTab extends StatelessWidget {
+  final String collection; // 'semesters' or 'batches'
+  const AcademicListTab({super.key, required this.collection});
+
+  bool get _semesters => collection == 'semesters';
+  String get _noun => _semesters ? 'semester' : 'batch';
+
+  Future<void> _add(BuildContext context) => showTextPrompt(
+        context,
+        title: 'Add ${_semesters ? 'semesters' : 'batches'}',
+        hint: _semesters
+            ? 'One or more, separated by commas (e.g. Semester 1, Semester 2)'
+            : 'One or more, separated by commas (e.g. 2025-2029, Spring 2026)',
+        submitLabel: 'Add',
+        successMessage: 'Added.',
+        onSubmit: (text) => UniversityAdminService().addAcademicListItems(collection, text.split(',')),
+      );
+
+  Future<void> _preset(BuildContext context, String name) async {
+    try {
+      final n = await UniversityAdminService().addAcademicListItems(collection, UniversityAdminService.semesterPresets[name]!);
+      if (context.mounted) showResult(context, 'Added $n semester${n == 1 ? '' : 's'}.');
+    } catch (e) {
+      if (context.mounted) showResult(context, errorText(e), error: true);
+    }
+  }
+
+  Future<void> _rename(BuildContext context, String id, String name) => showTextPrompt(
+        context,
+        title: 'Rename "$name"',
+        hint: 'New name (students with "$name" are updated too)',
+        submitLabel: 'Rename',
+        successMessage: 'Renamed. Students with "$name" were updated.',
+        onSubmit: (text) => UniversityAdminService().renameAcademicListItem(collection, id, text),
+      );
+
+  Future<void> _delete(BuildContext context, String id, String name) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (c) => AlertDialog(
+        title: Text('Delete "$name"?'),
+        content: Text('This is refused while any student still has this $_noun.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Cancel')),
+          TextButton(onPressed: () => Navigator.pop(c, true), child: const Text('Delete', style: TextStyle(color: Colors.redAccent))),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    try {
+      await UniversityAdminService().deleteAcademicListItem(collection, id);
+      if (context.mounted) showResult(context, '"$name" deleted.');
+    } catch (e) {
+      if (context.mounted) showResult(context, errorText(e), error: true);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final rbac = RbacService();
+    final canAdd = rbac.can('academic', RbacAction.create);
+    final canEdit = rbac.can('academic', RbacAction.edit);
+    final canDelete = rbac.can('academic', RbacAction.delete);
+    return StreamBuilder<List<(String, String)>>(
+      stream: UniversityAdminService().streamAcademicList(collection),
+      builder: (context, snap) {
+        if (snap.hasError) return Center(child: Text('Error: ${snap.error}', style: const TextStyle(color: Colors.red)));
+        if (!snap.hasData) return const SkeletonList();
+        final items = snap.data!;
+        return SingleChildScrollView(
+          child: Container(
+            width: double.infinity,
+            padding: const EdgeInsets.all(16),
+            decoration: BoxDecoration(
+              color: AppColors.inputBackground,
+              borderRadius: BorderRadius.circular(14),
+              border: Border.all(color: AppColors.containerBorder),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(_semesters ? 'Semesters' : 'Batches', style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
+                const SizedBox(height: 4),
+                Text(
+                  _semesters
+                      ? 'The terms students move through, in order. The student form, filters and CSV import use these names.'
+                      : 'Intake batches. The student form, filters and CSV import use these names.',
+                  style: const TextStyle(fontSize: 12, color: AppColors.textSecondary),
+                ),
+                const SizedBox(height: 12),
+                if (canAdd)
+                  Wrap(spacing: 8, runSpacing: 8, children: [
+                    cardAction('Add ${_semesters ? 'semesters' : 'batches'}', () => _add(context), primary: true),
+                    if (_semesters)
+                      for (final p in UniversityAdminService.semesterPresets.keys) cardAction('Add $p', () => _preset(context, p)),
+                  ]),
+                const SizedBox(height: 16),
+                if (items.isEmpty)
+                  EmptyState(
+                    icon: _semesters ? Icons.format_list_numbered : Icons.groups_outlined,
+                    message: _semesters
+                        ? 'No semesters yet. Add your own, or one of the ready-made lists above.'
+                        : 'No batches yet. Add the intake batches your university uses.',
+                  )
+                else
+                  for (var i = 0; i < items.length; i++) ...[
+                    Row(
+                      children: [
+                        Icon(_semesters ? Icons.format_list_numbered : Icons.groups_outlined, size: 20),
+                        const SizedBox(width: 12),
+                        Expanded(child: Text(items[i].$2, style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 14))),
+                        if (_semesters && canEdit) ...[
+                          IconButton(
+                            tooltip: 'Move up',
+                            icon: const Icon(Icons.arrow_upward, size: 18),
+                            onPressed: i == 0 ? null : () => UniversityAdminService().moveSemester(items[i].$1, -1),
+                          ),
+                          IconButton(
+                            tooltip: 'Move down',
+                            icon: const Icon(Icons.arrow_downward, size: 18),
+                            onPressed: i == items.length - 1 ? null : () => UniversityAdminService().moveSemester(items[i].$1, 1),
+                          ),
+                        ],
+                        if (canEdit) IconButton(tooltip: 'Rename', icon: const Icon(Icons.edit_outlined, size: 18), onPressed: () => _rename(context, items[i].$1, items[i].$2)),
+                        if (canDelete)
+                          IconButton(
+                            tooltip: 'Delete',
+                            icon: const Icon(Icons.delete_outline, size: 18, color: Colors.redAccent),
+                            onPressed: () => _delete(context, items[i].$1, items[i].$2),
+                          ),
+                      ],
+                    ),
+                    if (i < items.length - 1) const Divider(height: 12),
+                  ],
+              ],
+            ),
+          ),
+        );
+      },
     );
   }
 }

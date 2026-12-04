@@ -2,20 +2,29 @@
 import 'package:flutter/material.dart';
 import '../../shared/filterable_list.dart';
 import '../../../../core/models/attention.dart';
+import '../../../../core/models/inactivity.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import '../../../../core/constants/app_colors.dart';
+import '../../../../core/services/bulk_import.dart';
+import '../../shared/bulk_import_dialog.dart';
 import '../../../../core/services/university_admin_service.dart';
 import '../../../../core/auth/rbac_models.dart';
 import '../../../../core/auth/rbac_service.dart';
 import '../../shared/summary_stat_card.dart';
+import '../../shared/list_preset.dart';
 import '../../shared/empty_state.dart';
 import '../../shared/no_department_notice.dart';
 import '../../../../core/session/app_session.dart';
-import '../../mentor/widgets/student_detail_dialog.dart';
-import '../../mentor/models/student_model.dart';
+import '../../shared/student_profile_dialog.dart';
+import '../../shared/student_data_table.dart';
+import '../../shared/student_pager.dart';
+import '../../../../core/models/student_counts.dart';
+import '../../../../core/models/student_figures.dart';
+import '../../../../core/models/mentoring_score.dart';
 import '../widgets/assign_students_dialog.dart';
 import '../../../student_portal/widgets/request_counselling_dialog.dart';
 import '../../admin/user_management/widgets/add_student_dialog.dart';
+import '../../admin/user_management/widgets/student_archive_actions.dart';
 
 class StudentManagementPage extends StatefulWidget {
   const StudentManagementPage({super.key});
@@ -25,6 +34,31 @@ class StudentManagementPage extends StatefulWidget {
 }
 
 class _StudentManagementPageState extends State<StudentManagementPage> {
+  /// Full data table (default) or the directory with edit/assign actions.
+  bool _table = true;
+
+  /// Set by a tapped card here, or on the dashboard.
+  ListPreset? _preset = DashboardNav.take('Student Management');
+  final _listKey = GlobalKey();
+
+  @override
+  void initState() {
+    super.initState();
+    if (_preset != null) _scrollToList();
+  }
+
+  void _show(Map<String, String> filters) {
+    setState(() => _preset = ListPreset(filters));
+    _scrollToList();
+  }
+
+  void _scrollToList() => WidgetsBinding.instance.addPostFrameCallback((_) {
+        final c = _listKey.currentContext;
+        if (c != null) Scrollable.ensureVisible(c, duration: const Duration(milliseconds: 300));
+      });
+
+  /// Summary numbers, counted on the server (not by loading every student).
+  final _counts = UniversityAdminService().studentCounts();
 
   String _scopeDescription() {
     if (UniversityAdminService().scopeDepartmentId == null) {
@@ -39,6 +73,8 @@ class _StudentManagementPageState extends State<StudentManagementPage> {
   @override
   Widget build(BuildContext context) {
     final canAssign = RbacService().can('assignments', RbacAction.create);
+    final canEditStudents = RbacService().can('students', RbacAction.edit);
+    final canArchiveStudents = RbacService().can('students', RbacAction.delete);
     return SingleChildScrollView(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -53,46 +89,27 @@ class _StudentManagementPageState extends State<StudentManagementPage> {
           ],
           const SizedBox(height: 32),
 
-          // Realtime Stream Metrics & Directory Table
-          StreamBuilder<QuerySnapshot>(
-            stream: UniversityAdminService().streamStudents(),
-            builder: (context, snapshot) {
-              if (snapshot.connectionState == ConnectionState.waiting) {
-                return const Center(child: Padding(
-                  padding: EdgeInsets.all(32.0),
-                  child: CircularProgressIndicator(),
-                ));
-              }
-              if (snapshot.hasError) {
-                return Center(child: Text('Error loading students: ${snapshot.error}', style: const TextStyle(color: Colors.red)));
-              }
-
-              final docs = snapshot.data?.docs ?? [];
-              final totalStudents = docs.length;
-              final assignedStudents = docs.where((d) => (d.data() as Map<String, dynamic>)['assignedMentorName'] != null).length;
-              final unassignedStudents = docs.where((d) => (d.data() as Map<String, dynamic>)['assignedMentorName'] == null).length;
-              final seriousStudents = docs.where((d) => effectiveAttentionLevel(d.data() as Map<String, dynamic>) == AttentionLevel.serious).length;
-              final warningStudents = docs.where((d) => effectiveAttentionLevel(d.data() as Map<String, dynamic>) == AttentionLevel.warning).length;
-
+          // Summary counts (counted on the server) and the paged directory.
+          Builder(
+            builder: (context) {
               return Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   // Summary Stats
-                  LayoutBuilder(
-                    builder: (context, constraints) {
-                      int crossAxisCount = constraints.maxWidth >= 1024 ? 4 : (constraints.maxWidth >= 600 ? 2 : 1);
-                      return GridView.count(
-                        crossAxisCount: crossAxisCount,
-                        shrinkWrap: true,
-                        physics: const NeverScrollableScrollPhysics(),
-                        crossAxisSpacing: 16.0,
-                        mainAxisSpacing: 16.0,
-                        childAspectRatio: 1.8,
+                  FutureBuilder<StudentCounts?>(
+                    future: _counts,
+                    builder: (context, c) {
+                      final n = c.data;
+                      String v(int? x) => n == null ? (c.connectionState == ConnectionState.done ? '—' : '…') : '$x';
+                      return StatCardGrid(
+                        maxColumns: 6,
                         children: [
-                          SummaryStatCard(title: 'Total Dept Students', value: '$totalStudents', icon: Icons.school_outlined),
-                          SummaryStatCard(title: 'Assigned Students', value: '$assignedStudents', icon: Icons.assignment_ind_outlined),
-                          SummaryStatCard(title: 'Unassigned Students', value: '$unassignedStudents', icon: Icons.person_off_outlined),
-                          SummaryStatCard(title: 'Serious / Warning', value: '$seriousStudents / $warningStudents', icon: Icons.warning_amber_rounded),
+                          SummaryStatCard(title: 'Students', value: v(n?.total), icon: Icons.school_outlined, onTap: () => _show({})),
+                          SummaryStatCard(title: 'Assigned', value: v(n?.assigned), icon: Icons.assignment_ind_outlined, onTap: () => _show({PresetKey.mentor: PresetKey.assigned})),
+                          SummaryStatCard(title: 'Unassigned', value: v(n?.unassigned), icon: Icons.person_off_outlined, onTap: () => _show({PresetKey.mentor: PresetKey.unassigned})),
+                          SummaryStatCard(title: 'Serious risk', value: v(n?.serious), icon: Icons.priority_high_rounded, tone: StatTone.risk, onTap: () => _show({PresetKey.risk: PresetKey.level(AttentionLevel.serious)})),
+                          SummaryStatCard(title: 'High risk', value: v(n?.high), icon: Icons.trending_down_rounded, tone: StatTone.high, onTap: () => _show({PresetKey.risk: PresetKey.level(AttentionLevel.high)})),
+                          SummaryStatCard(title: 'Moderate risk', value: v(n?.moderate), icon: Icons.warning_amber_rounded, tone: StatTone.warning, onTap: () => _show({PresetKey.risk: PresetKey.level(AttentionLevel.moderate)})),
                         ],
                       );
                     },
@@ -100,9 +117,26 @@ class _StudentManagementPageState extends State<StudentManagementPage> {
                   const SizedBox(height: 32),
 
                   // Actions (search, filters and sorting are in the directory below)
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.end,
+                  Wrap(
+                    runSpacing: 8,
                     children: [
+                      if (canEditStudents) ...[
+                        OutlinedButton.icon(
+                          onPressed: () => showArchivedStudents(context),
+                          style: OutlinedButton.styleFrom(
+                            foregroundColor: AppColors.textPrimary,
+                            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                          ),
+                          icon: const Icon(Icons.inventory_2_outlined, size: 18),
+                          label: const Text('Archived', style: TextStyle(fontWeight: FontWeight.w600, fontSize: 14)),
+                        ),
+                        const SizedBox(width: 12),
+                      ],
+                      if (RbacService().can('students', RbacAction.create)) ...[
+                        const ImportCsvButton(only: ImportKind.students),
+                        const SizedBox(width: 12),
+                      ],
                       if (RbacService().can('students', RbacAction.create)) ElevatedButton.icon(
                         onPressed: () {
                           showDialog(context: context, builder: (_) => const AddStudentDialog());
@@ -123,25 +157,45 @@ class _StudentManagementPageState extends State<StudentManagementPage> {
 
                   // Student Directory Table
                   Container(
+                    key: _listKey,
                     width: double.infinity,
-                    padding: const EdgeInsets.all(24),
+                    padding: const EdgeInsets.all(16),
                     decoration: BoxDecoration(
                       color: AppColors.inputBackground,
-                      borderRadius: BorderRadius.circular(20),
+                      borderRadius: BorderRadius.circular(14),
                       border: Border.all(color: AppColors.containerBorder),
                     ),
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        const Text('Enrolled Student Directory', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700, color: AppColors.textPrimary)),
+                        Wrap(
+                          alignment: WrapAlignment.spaceBetween,
+                          crossAxisAlignment: WrapCrossAlignment.center,
+                          spacing: 16,
+                          runSpacing: 12,
+                          children: [
+                            const Text('Enrolled Student Directory', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700, color: AppColors.textPrimary)),
+                            ViewSwitch(table: _table, otherLabel: 'Directory', onChanged: (v) => setState(() => _table = v)),
+                          ],
+                        ),
                         const SizedBox(height: 16),
-                        if (docs.isEmpty)
-                          const EmptyState(
-                            icon: Icons.school_outlined,
-                            message: 'No students in this department yet.',
-                          )
-                        else
-                          FilterableList<QueryDocumentSnapshot>(
+                        // Loaded 100 at a time; search finds anyone.
+                        StudentPager(
+                          preset: _preset,
+                          onClearPreset: () => _show({}),
+                          builder: (context, docs, complete) => docs.isEmpty
+                              ? const EmptyState(
+                                  icon: Icons.school_outlined,
+                                  message: 'No students in this department yet.',
+                                )
+                              : _table
+                                  ? StudentDataTable(
+                                      students: [for (final d in docs) MapEntry(d.id, d.data() as Map<String, dynamic>)],
+                                      exportName: 'students',
+                                      preset: _preset,
+                                    )
+                                  : FilterableList<QueryDocumentSnapshot>(
+                            preset: _preset,
                             items: docs,
                             searchHint: 'Search by student name or ID',
                             searchText: (d) {
@@ -151,13 +205,25 @@ class _StudentManagementPageState extends State<StudentManagementPage> {
                             filters: [
                               ListFilter('Mentor assignment', (d) => (d.data() as Map)['assignedMentorName'] == null ? 'Unassigned' : 'Assigned'),
                               ListFilter('Mentor', (d) => '${(d.data() as Map)['assignedMentorName'] ?? ''}'),
+                              ListFilter(PresetKey.department, (d) => '${(d.data() as Map)['department'] ?? ''}'),
                               ListFilter('Program', (d) => '${(d.data() as Map)['program'] ?? ''}'),
-                              ListFilter('Attention', (d) => AttentionLevel.label(effectiveAttentionLevel(d.data() as Map<String, dynamic>))),
+                              ListFilter(PresetKey.risk, (d) => AttentionLevel.label(effectiveAttentionLevel(d.data() as Map<String, dynamic>)), groups: FilterGroups.risk),
+                              ListFilter(PresetKey.activity, (d) => Inactivity.label(d.data() as Map<String, dynamic>), groups: const {Inactivity.anyInactive: Inactivity.isInactive}),
+                              ListFilter('Semester', (d) => '${(d.data() as Map)['currentSemester'] ?? ''}'),
+                              ListFilter('Batch', (d) => '${(d.data() as Map)['batch'] ?? ''}'),
+                              ListFilter('Status', (d) => '${(d.data() as Map)['studentStatus'] ?? 'Active'}'),
                             ],
                             sorts: [
                               ListSort('Name', (d) => (d.data() as Map)['fullName'] as String?),
                               ListSort('Student ID', (d) => (d.data() as Map)['studentId'] as String?),
+                              ListSort('CGPA (lowest first)', (d) => StudentFigures.cgpa(d.data() as Map<String, dynamic>)),
+                              ListSort('Mentoring score (lowest first)', (d) => MentoringScore.of(d.data() as Map<String, dynamic>)),
                               ListSort('Attention (worst first)', (d) => AttentionLevel.rank(effectiveAttentionLevel(d.data() as Map<String, dynamic>)), descending: true),
+                              ListSort('Fee due (highest first)', (d) => StudentFigures.feeDue(d.data() as Map<String, dynamic>), descending: true),
+                              ListSort('Credits completed', (d) => StudentFigures.creditsCompleted(d.data() as Map<String, dynamic>)),
+                              ListSort('Semester', (d) => (d.data() as Map)['currentSemester'] as String?),
+                              ListSort('Batch', (d) => (d.data() as Map)['batch'] as String?),
+                              ListSort('Program', (d) => (d.data() as Map)['program'] as String?),
                               ListSort('Mentor', (d) => (d.data() as Map)['assignedMentorName'] as String?),
                             ],
                             builder: (context, filtered) => LayoutBuilder(
@@ -303,21 +369,7 @@ class _StudentManagementPageState extends State<StudentManagementPage> {
                                                   ),
                                                 if (mentorName != null) const SizedBox(width: 6),
                                                 OutlinedButton(
-                                                  onPressed: () {
-                                                    final stModel = StudentModel(
-                                                      studentId: studentId,
-                                                      fullName: name,
-                                                      department: department,
-                                                      program: program,
-                                                      batch: batch,
-                                                      semester: semester,
-                                                      academicStatus: status,
-                                                      performanceCategory: status,
-                                                      email: data['email'] ?? 'N/A',
-                                                      phone: data['contactNumber'] ?? 'N/A',
-                                                    );
-                                                    showDialog(context: context, builder: (_) => StudentDetailDialog(student: stModel));
-                                                  },
+                                                  onPressed: () => showStudentProfile(context, doc.id),
                                                   style: OutlinedButton.styleFrom(
                                                     padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
                                                     shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
@@ -338,6 +390,28 @@ class _StudentManagementPageState extends State<StudentManagementPage> {
                                                   ),
                                                   child: Text(mentorName != null ? 'Reassign' : 'Assign', style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w600)),
                                                 ),
+                                                if (canEditStudents || canArchiveStudents)
+                                                  PopupMenuButton<String>(
+                                                    tooltip: 'More',
+                                                    icon: const Icon(Icons.more_vert, color: AppColors.textSecondary, size: 20),
+                                                    onSelected: (val) {
+                                                      if (val == 'edit') {
+                                                        showDialog(
+                                                          context: context,
+                                                          barrierDismissible: false,
+                                                          builder: (_) => AddStudentDialog(docId: doc.id, existing: data),
+                                                        );
+                                                      } else if (val == 'archive') {
+                                                        confirmArchiveStudent(context, doc.id, data);
+                                                      }
+                                                    },
+                                                    itemBuilder: (_) => [
+                                                      if (canEditStudents)
+                                                        const PopupMenuItem(value: 'edit', child: Text('Edit Record', style: TextStyle(fontSize: 13))),
+                                                      if (canArchiveStudents)
+                                                        const PopupMenuItem(value: 'archive', child: Text('Archive Student', style: TextStyle(fontSize: 13, color: Colors.redAccent))),
+                                                    ],
+                                                  ),
                                               ],
                                             ),
                                           ),
@@ -350,6 +424,7 @@ class _StudentManagementPageState extends State<StudentManagementPage> {
                             },
                           ),
                           ),
+                        ),
                       ],
                     ),
                   ),

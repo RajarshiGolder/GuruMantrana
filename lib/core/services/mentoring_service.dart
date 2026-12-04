@@ -1,12 +1,17 @@
+import 'dart:async';
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:flutter/foundation.dart';
 import '../auth/rbac_models.dart';
 import '../auth/rbac_service.dart';
 import '../models/mentoring_models.dart';
 import '../session/app_session.dart';
+import 'inactivity_service.dart';
 import 'audit_service.dart';
 import 'section_service.dart';
 import 'notification_service.dart';
 import 'guardian_card_service.dart';
+import 'mentoring_score_service.dart';
+import '../data/live_query_cache.dart';
 
 /// Counselling requests and mentoring meetings.
 ///
@@ -87,7 +92,11 @@ class MentoringService {
   // Counselling requests
   // ---------------------------------------------------------------------------
 
-  Future<void> requestCounselling({
+  /// Sends a counselling request to the student's mentor. A student with no
+  /// mentor yet still gets the request: it waits for a mentor, and the
+  /// department's coordinators are asked to assign one (the request then
+  /// moves to that mentor). Returns true when it went straight to a mentor.
+  Future<bool> requestCounselling({
     required String studentDocId,
     required String subject,
     required String category,
@@ -98,9 +107,10 @@ class MentoringService {
     }
     final student = await _student(studentDocId);
     await _checkCanRequestFor(studentDocId, student);
-    final mentorId = student['assignedMentorId'] as String?;
-    if (mentorId == null || mentorId.isEmpty) {
-      throw Exception('This student has no mentor assigned yet, so there is no one to send the request to.');
+    final mentorId = (student['assignedMentorId'] as String?) ?? '';
+    if (mentorId.isEmpty) {
+      await _requestWithoutMentor(studentDocId, student, subject: subject, category: category, message: message);
+      return false;
     }
 
     final rbac = RbacService();
@@ -137,13 +147,91 @@ class MentoringService {
           : '${AppSession().fullName} asked you to counsel ${student['fullName']}: ${subject.trim()}',
       type: NotificationType.counselling,
     );
+    return true;
+  }
+
+  /// A request for a student with no mentor: saved with an empty mentor and
+  /// sent to the department's coordinators so they assign one.
+  Future<void> _requestWithoutMentor(
+    String studentDocId,
+    Map<String, dynamic> student, {
+    required String subject,
+    required String category,
+    required String message,
+  }) async {
+    final rbac = RbacService();
+    await _firestore.collection(requestsCollection).add({
+      'universityId': _universityId,
+      'departmentId': student['departmentId'],
+      'studentDocId': studentDocId,
+      'studentName': student['fullName'],
+      'studentId': student['studentId'],
+      'mentorId': '',
+      'mentorName': '',
+      'awaitingMentor': true,
+      'requestedById': AppSession().userId,
+      'requestedByName': AppSession().fullName,
+      'requestedByRole': rbac.hasRole ? rbac.currentRole.name : '',
+      'subject': subject.trim(),
+      'category': category,
+      'message': message.trim(),
+      'status': CounsellingStatus.pending,
+      'createdAt': FieldValue.serverTimestamp(),
+    });
+    await AuditService().log(
+      module: AuditModule.mentoring,
+      action: 'Requested counselling (no mentor yet)',
+      target: '${student['fullName']} (${student['studentId']})',
+      details: '$category: ${subject.trim()}; sent to the department coordinator',
+      departmentId: student['departmentId'] as String?,
+    );
+    final dept = student['departmentId'] as String?;
+    if (dept == null || dept.isEmpty) return;
+    final coordinators = await _scoped('users')
+        .where('roleId', isEqualTo: RbacService.coordinatorId)
+        .where('departmentId', isEqualTo: dept)
+        .get();
+    await NotificationService().send(
+      recipientUserIds: coordinators.docs.map((d) => d.id),
+      title: 'Counselling request needs a mentor',
+      message: '${AppSession().fullName} flagged ${student['fullName']} (${student['studentId']}), who has no mentor yet: '
+          '${subject.trim()}. Assign a mentor and the request will move to them.',
+      type: NotificationType.counselling,
+    );
+  }
+
+  /// Moves a student's requests that were waiting for a mentor to [mentorId]
+  /// and tells the mentor. Called when a mentor is assigned.
+  Future<void> handOverWaitingRequests(String studentDocId, String mentorId, String mentorName) async {
+    final waiting = await _scoped(requestsCollection)
+        .where('studentDocId', isEqualTo: studentDocId)
+        .where('mentorId', isEqualTo: '')
+        .get();
+    final pending = waiting.docs.where((d) => d.data()['status'] == CounsellingStatus.pending).toList();
+    if (pending.isEmpty) return;
+    final batch = _firestore.batch();
+    for (final d in pending) {
+      batch.update(d.reference, {'mentorId': mentorId, 'mentorName': mentorName, 'awaitingMentor': false});
+    }
+    await batch.commit();
+    final name = pending.first.data()['studentName'];
+    await NotificationService().send(
+      recipientUserIds: [mentorId],
+      title: 'Counselling request for your new mentee',
+      message: '$name has ${pending.length} counselling request(s) waiting for you.',
+      type: NotificationType.counselling,
+    );
   }
 
   /// The login account of a student, if they have one.
   Future<String?> _studentAccount(String? studentDocId) async {
     if (studentDocId == null) return null;
-    final data = (await _firestore.collection('students').doc(studentDocId).get()).data();
-    return data?['accountUserId'] as String?;
+    try {
+      final data = (await _firestore.collection('students').doc(studentDocId).get()).data();
+      return data?['accountUserId'] as String?;
+    } catch (_) {
+      return null; // only used to notify: never fail the action
+    }
   }
 
   /// The mentor declines a pending request with a reply.
@@ -233,8 +321,9 @@ class MentoringService {
 
   /// Records the outcome of a meeting. A linked counselling request is
   /// marked completed.
-  Future<void> completeMeeting(String meetingId, {required String notes, String agreedActions = ''}) async {
+  Future<void> completeMeeting(String meetingId, {required String notes, String agreedActions = '', int? rating}) async {
     if (notes.trim().isEmpty) throw Exception('Add notes about what was discussed.');
+    if (rating != null && (rating < 1 || rating > 5)) throw Exception('Rate the session from 1 to 5.');
     final ref = await _owned(meetingsCollection, meetingId);
     final data = (await ref.get()).data()!;
     _checkIsMentor(data['mentorId'] as String?);
@@ -244,6 +333,7 @@ class MentoringService {
       'status': MeetingStatus.completed,
       'notes': notes.trim(),
       'agreedActions': agreedActions.trim(),
+      'rating': ?rating,
       'completedAt': FieldValue.serverTimestamp(),
     });
     final requestId = data['counsellingRequestId'] as String?;
@@ -254,8 +344,25 @@ class MentoringService {
       });
     }
     await batch.commit();
+    // Saved. The steps below run on their own, so the dialog closes at once
+    // and a failure in one of them never leaves it open.
+    unawaited(_afterCompleted(meetingId, data, agreedActions, rating));
+  }
+
+  Future<void> _afterCompleted(String meetingId, Map<String, dynamic> data, String agreedActions, int? rating) async {
     final studentDocId = data['studentDocId'] as String?;
-    if (studentDocId != null) await GuardianCardService().refresh(studentDocId);
+    if (studentDocId != null) {
+      // The mentor's session rating moves the student's mentoring score.
+      if (rating != null) {
+        try {
+          await MentoringScoreService().rateSession(studentDocId, rating, meetingTitle: '${data['title'] ?? 'Meeting'}', meetingId: meetingId);
+        } catch (e) {
+          debugPrint('Session rating was not added to the score: $e');
+        }
+      }
+      await InactivityService().markActive(studentDocId);
+      await GuardianCardService().refresh(studentDocId);
+    }
     await AuditService().log(
       module: AuditModule.mentoring,
       action: 'Completed mentoring meeting',
@@ -305,9 +412,16 @@ class MentoringService {
     return query;
   }
 
+  /// Key of a shared live query (see LiveQueryCache): who is asking decides
+  /// which records _visible returns.
+  String _key(String collection, bool asMentor) =>
+      '$collection|$_universityId|${AppSession().studentDocId ?? '-'}|${asMentor ? _me : '-'}|'
+      '${_isDepartmentScoped ? (AppSession().departmentId ?? '__no_department__') : '*'}';
+
   Stream<List<CounsellingRequest>> streamRequests({bool asMentor = false}) {
-    return _visible(requestsCollection, asMentor: asMentor).snapshots().map((s) =>
-        s.docs.map(CounsellingRequest.fromFirestore).toList()..sort((a, b) => b.createdAt.compareTo(a.createdAt)));
+    return LiveQueryCache()
+        .share(_key(requestsCollection, asMentor), () => _visible(requestsCollection, asMentor: asMentor).snapshots())
+        .map((s) => s.docs.map(CounsellingRequest.fromFirestore).toList()..sort((a, b) => b.createdAt.compareTo(a.createdAt)));
   }
 
   /// Requests about one student (e.g. for a coordinator's student view).
@@ -316,8 +430,15 @@ class MentoringService {
         s.docs.map(CounsellingRequest.fromFirestore).toList()..sort((a, b) => b.createdAt.compareTo(a.createdAt)));
   }
 
-  Stream<List<MentoringMeeting>> streamMeetings({bool asMentor = false}) {
-    return _visible(meetingsCollection, asMentor: asMentor).snapshots().map((s) =>
+  /// Meetings with one student (e.g. for their full profile).
+  Stream<List<MentoringMeeting>> streamMeetingsForStudent(String studentDocId) {
+    return _scoped(meetingsCollection).where('studentDocId', isEqualTo: studentDocId).snapshots().map((s) =>
         s.docs.map(MentoringMeeting.fromFirestore).toList()..sort((a, b) => b.dateTime.compareTo(a.dateTime)));
+  }
+
+  Stream<List<MentoringMeeting>> streamMeetings({bool asMentor = false}) {
+    return LiveQueryCache()
+        .share(_key(meetingsCollection, asMentor), () => _visible(meetingsCollection, asMentor: asMentor).snapshots())
+        .map((s) => s.docs.map(MentoringMeeting.fromFirestore).toList()..sort((a, b) => b.dateTime.compareTo(a.dateTime)));
   }
 }

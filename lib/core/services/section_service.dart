@@ -6,8 +6,11 @@ import '../models/assessment_models.dart';
 import '../session/app_session.dart';
 import 'audit_service.dart';
 import 'notification_service.dart';
+import 'mentoring_score_service.dart';
 import 'guardian_card_service.dart';
+import 'inactivity_service.dart';
 import 'attention_service.dart';
+import '../data/live_query_cache.dart';
 
 /// Course sections: a course taught by one teacher to enrolled students.
 ///
@@ -217,9 +220,16 @@ class SectionService {
     }
     if (updates.isEmpty) return;
     await _firestore.collection(collection).doc(sectionId).update(updates);
+    // Published grades move each student's mentoring score.
+    final courseTitle = '${current['courseCode'] ?? ''} ${current['courseName'] ?? ''}'.trim();
+    for (final e in marks.entries) {
+      await MentoringScoreService().syncGrade(e.key, _universityId, sectionId, courseTitle, e.value == null ? null : StudentGrade.fromMarks(e.value!).letter);
+    }
     final gradedIds = [for (final e in marks.entries) if (e.value != null) e.key];
     await Future.wait([
       ...marks.keys.map(GuardianCardService().refresh),
+      // Getting marks counts as activity.
+      ...gradedIds.map(InactivityService().markActive),
       ...marks.keys.map(AttentionService().refresh),
     ]);
     final accounts = await Future.wait(gradedIds.map((id) async => (await _firestore.collection('students').doc(id).get()).data()?['accountUserId'] as String?));
@@ -263,6 +273,7 @@ class SectionService {
     final updates = <String, dynamic>{};
     final newlyGraded = <String>[];
     final changed = <String>[];
+    final letters = <String, String?>{};
     for (final entry in marks.entries) {
       if (!enrolled.contains(entry.key)) throw Exception('A student in the list is not enrolled in this section.');
       final clean = <String, List<double?>>{};
@@ -282,6 +293,7 @@ class SectionService {
       changed.add(entry.key);
       updates['assessmentMarks.${entry.key}'] = clean;
       final grade = distribution.resultFor(clean).grade;
+      letters[entry.key] = grade?.letter;
       if (grade == null) {
         updates['grades.${entry.key}'] = FieldValue.delete();
       } else {
@@ -303,6 +315,9 @@ class SectionService {
       return;
     }
     await _firestore.collection(collection).doc(sectionId).update(updates);
+    for (final id in changed) {
+      await MentoringScoreService().syncGrade(id, _universityId, sectionId, '${section.courseCode} ${section.courseName}'.trim(), letters[id]);
+    }
 
     final accounts = await Future.wait(newlyGraded.map((id) async => (await _firestore.collection('students').doc(id).get()).data()?['accountUserId'] as String?));
     await NotificationService().send(
@@ -313,6 +328,8 @@ class SectionService {
     );
     await Future.wait([
       ...changed.map(GuardianCardService().refresh),
+      // Getting marks counts as activity.
+      ...changed.map(InactivityService().markActive),
       // Every student is rechecked (marks saved earlier, or a changed
       // distribution); alerts only fire when a level gets worse.
       ...marks.keys.map(AttentionService().refresh),
@@ -350,25 +367,29 @@ class SectionService {
   Stream<List<CourseSection>> streamManaged() {
     final scope = _scopeDepartment;
     final query = scope == null ? _scoped : _scoped.where('departmentId', isEqualTo: scope);
-    return query.snapshots().map(_sorted);
+    return _shared('managed|${scope ?? '*'}', () => query.snapshots()).map(_sorted);
   }
 
   /// Sections the signed-in teacher teaches.
   Stream<List<CourseSection>> streamTaught() =>
-      _scoped.where('teacherId', isEqualTo: _me).snapshots().map(_sorted);
+      _shared('taught|$_me', () => _scoped.where('teacherId', isEqualTo: _me).snapshots()).map(_sorted);
 
   /// Sections the signed-in student is enrolled in.
   Stream<List<CourseSection>> streamEnrolled() {
     final me = AppSession().studentDocId ?? '__no_student__';
-    return _scoped.where('studentDocIds', arrayContains: me).snapshots().map(_sorted);
+    return _shared('enrolled|$me', () => _scoped.where('studentDocIds', arrayContains: me).snapshots()).map(_sorted);
   }
+
+  /// One live query per session for each of these lists (see LiveQueryCache).
+  Stream<QuerySnapshot<Map<String, dynamic>>> _shared(String what, Stream<QuerySnapshot<Map<String, dynamic>>> Function() open) =>
+      LiveQueryCache().share('sections|${AppSession().universityId}|$what', open);
 
   /// The student records enrolled in [section], in name order.
   Future<List<Map<String, dynamic>>> studentsOf(CourseSection section) async {
     final snaps = await Future.wait(section.studentDocIds.map((id) => _firestore.collection('students').doc(id).get()));
     final students = [
       for (final s in snaps)
-        if (s.data() != null && s.data()!['universityId'] == _universityId) {...s.data()!, '_docId': s.id},
+        if (s.data() != null && s.data()!['universityId'] == _universityId && s.data()!['archived'] != true) {...s.data()!, '_docId': s.id},
     ];
     students.sort((a, b) => '${a['fullName']}'.compareTo('${b['fullName']}'));
     return students;

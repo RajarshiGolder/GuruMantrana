@@ -3,8 +3,10 @@ rules_version = '2';
 // MANTRANA security rules: university and role level.
 //
 // Who is asking:
-//   - Demo logins (<id>@demo.mantrana.app) get the role of their demo ID;
-//     madmin is the Master Admin, the others work in "demo-university".
+//   - Demo logins (<id>@demo.mantrana.app, only the five known IDs below)
+//     get the role of their demo ID and only ever work in "demo-university".
+//     Their passwords ship inside the app, so no demo login may ever reach
+//     the Master Admin level or another university.
 //   - Everyone else is found through accounts/{uid} -> users/{userDocId},
 //     which holds their university, role tier, role and department.
 //
@@ -26,11 +28,8 @@ service cloud.firestore {
 
     function signedIn() { return request.auth != null; }
 
-    function isDemo() {
-      return signedIn()
-        && request.auth.token.email is string
-        && request.auth.token.email.matches('^[a-z]+@demo[.]mantrana[.]app$');
-    }
+    // The built-in demo logins were removed, so no login gets the demo tier.
+    function isDemo() { return false; }
     function demoId() { return request.auth.token.email.split('@')[0]; }
 
     function hasAccount() {
@@ -52,9 +51,9 @@ service cloud.firestore {
         : u.get('role', '') == 'Student' ? 'student'
         : 'staff';
     }
+    // Never 'platform': demo logins are public.
     function demoTier() {
-      return demoId() == 'madmin' ? 'platform'
-        : demoId() == 'uadmin' ? 'universityOwner'
+      return demoId() == 'uadmin' ? 'universityOwner'
         : demoId() == 'adminp' ? 'admin'
         : demoId() == 'student' ? 'student'
         : 'staff';
@@ -62,11 +61,30 @@ service cloud.firestore {
 
     function tier() { return isDemo() ? demoTier() : (hasAccount() ? tierOfUser(me()) : 'none'); }
     function myUni() { return isDemo() ? 'demo-university' : me().get('universityId', ''); }
-    function myRoleId() { return isDemo() ? (demoId() == 'dept' ? 'ROLE_COORD' : '') : me().get('roleId', ''); }
+    function demoRoleId() {
+      return demoId() == 'dept' ? 'ROLE_COORD'
+        : demoId() == 'mentor' ? 'ROLE_MENTOR'
+        : demoId() == 'adminp' ? 'ROLE_ADMIN_MEMBER'
+        : demoId() == 'uadmin' ? 'ROLE_UNIV_ADMIN'
+        : 'ROLE_STUDENT';
+    }
+    // A record's role ID; older records only have the role name (same
+    // mapping as the app's legacy names).
+    function roleIdOf(d) {
+      return d.get('roleId', '') != '' ? d.roleId
+        : d.get('role', '') == 'University Admin' ? 'ROLE_UNIV_ADMIN'
+        : d.get('role', '') in ['Admin Panel Member', 'General Administrator (Admin Panel)'] ? 'ROLE_ADMIN_MEMBER'
+        : d.get('role', '') == 'Master Admin' ? 'ROLE_MASTER_ADMIN'
+        : d.get('role', '') in ['Student', 'Student Portal'] ? 'ROLE_STUDENT'
+        : d.get('role', '') in ['Mentor', 'Teacher'] ? 'ROLE_MENTOR'
+        : '';
+    }
+    function myRoleId() { return isDemo() ? demoRoleId() : roleIdOf(me()); }
     function myStudentDoc() { return isDemo() ? '' : me().get('studentDocId', ''); }
     function notSuspended() { return isDemo() || me().get('accountStatus', 'Active') != 'Suspended'; }
 
-    function isMaster() { return signedIn() && tier() == 'platform' && notSuspended(); }
+    // Only a real Master Admin account, never a demo login.
+    function isMaster() { return signedIn() && !isDemo() && tier() == 'platform' && notSuspended(); }
 
     // Signed in, active, and belongs to university [u].
     function member(u) {
@@ -107,13 +125,111 @@ service cloud.firestore {
 
     // ---- Accounts (staff, admins, student logins) ----------------------------
 
+    // Built-in roles; any other role ID is a custom position (roles/{id}).
+    function systemRoleIds() {
+      return ['ROLE_MASTER_ADMIN', 'ROLE_UNIV_ADMIN', 'ROLE_ADMIN_MEMBER', 'ROLE_ACADEMIC_ADMIN', 'ROLE_HR_ADMIN',
+              'ROLE_STUDENT_ADMIN', 'ROLE_REPORT_ADMIN', 'ROLE_COORD', 'ROLE_MENTOR', 'ROLE_PROCTOR', 'ROLE_DEPT_HEAD', 'ROLE_STUDENT'];
+    }
+
+    // The signer's custom position, or {} for a built-in role. The signer's
+    // records are read once per request (local variables), which keeps the
+    // rules within Firestore's limits.
+    function customRole(rid) {
+      return (rid != '' && !(rid in systemRoleIds()) && exists(/databases/$(database)/documents/roles/$(rid)))
+        ? get(/databases/$(database)/documents/roles/$(rid)).data : {};
+    }
+
+    function adminRoleIds() { return ['ROLE_ADMIN_MEMBER', 'ROLE_ACADEMIC_ADMIN', 'ROLE_HR_ADMIN', 'ROLE_STUDENT_ADMIN', 'ROLE_REPORT_ADMIN']; }
+
+    // An account's role must match its tier, so nobody can label an account
+    // "staff" while giving it an admin role (or the reverse).
+    function roleMatchesTier(d) {
+      return (tierOfUser(d) == 'admin' && roleIdOf(d) in adminRoleIds())
+        || (tierOfUser(d) == 'revoked' && d.get('roleId', '') == '')
+        || (tierOfUser(d) == 'student' && roleIdOf(d) == 'ROLE_STUDENT')
+        || (tierOfUser(d) == 'staff' && roleIdOf(d) != ''
+            && !(roleIdOf(d) in adminRoleIds().concat(['ROLE_MASTER_ADMIN', 'ROLE_UNIV_ADMIN', 'ROLE_STUDENT'])));
+    }
+
+    // May the signer create ([isCreate]) or change this account?
+    //   - University Admin: Admin Panel members (and revoking them);
+    //   - General / HR Administrator (or a custom position with users
+    //     rights): staff accounts, any staff role;
+    //   - student managers: student login accounts;
+    //   - coordinators: teacher accounts in their own department, staying
+    //     teachers there.
+    // The signer's records are read once (local variables).
+    function userWriteOk(u, isCreate) {
+      let rid = myRoleId();
+      let md = myDept();
+      let role = customRole(rid);
+      let perms = role.get('permissions', []);
+      let nw = request.resource.data;
+      let old = isCreate ? nw : resource.data;
+      let tOld = isCreate ? 'new' : tierOfUser(resource.data);
+      let tNew = tierOfUser(nw);
+      let inDept = nw.get('departmentId', '') == md && (isCreate || resource.data.get('departmentId', '') == md);
+      let customOk = role.get('universityId', '') == u
+        && (role.get('defaultDataScope', 'University') != 'Department' || inDept);
+      return member(u) && roleMatchesTier(nw) && (
+        (rid == 'ROLE_UNIV_ADMIN' && tOld in ['new', 'admin', 'revoked'] && tNew in ['admin', 'revoked'])
+        || ((rid in ['ROLE_ADMIN_MEMBER', 'ROLE_HR_ADMIN']
+              || (customOk && ('users.create' in perms || 'users.edit' in perms)))
+            && tOld in ['new', 'staff'] && tNew == 'staff')
+        || ((rid in ['ROLE_ADMIN_MEMBER', 'ROLE_STUDENT_ADMIN'] || (rid == 'ROLE_COORD' && inDept)
+              || (customOk && ('students.create' in perms || 'students.edit' in perms)))
+            && tOld in ['new', 'student'] && tNew == 'student')
+        || (rid == 'ROLE_COORD' && inDept
+            && (isCreate || (tOld == 'staff' && roleIdOf(old) == 'ROLE_MENTOR'))
+            && tNew == 'staff' && roleIdOf(nw) == 'ROLE_MENTOR')
+      );
+    }
+
+    // A student login account and its student record point at each other:
+    // set together when the student is added, never changed afterwards.
+    function studentLinkOk(isCreate, docId) {
+      return (tierOfUser(request.resource.data) != 'student' && (isCreate || tierOfUser(resource.data) != 'student'))
+        || (isCreate
+          ? (request.resource.data.get('studentDocId', '') != ''
+             && getAfter(/databases/$(database)/documents/students/$(request.resource.data.studentDocId)).data.get('accountUserId', '') == docId)
+          : request.resource.data.get('studentDocId', '') == resource.data.get('studentDocId', ''));
+    }
+
+    // --- Own contact details (profile page) ---
+    // Phone numbers are +88 and 11 digits starting with 01.
+    function phoneOk(v) { return v == null || v == '' || (v is string && v.matches('^[+]8801[0-9]{9}$')); }
+    function textOk(v) { return v == null || (v is string && v.size() <= 300); }
+    // The field is untouched, or was empty before (fill in once).
+    function onceOk(k) { return !(k in request.resource.data.diff(resource.data).affectedKeys()) || resource.data.get(k, '') in ['', null]; }
+    function phoneKept(k) { return !(k in request.resource.data.diff(resource.data).affectedKeys()) || phoneOk(request.resource.data.get(k, '')); }
+    function textKept(k) { return !(k in request.resource.data.diff(resource.data).affectedKeys()) || textOk(request.resource.data.get(k, '')); }
+
+    function ownStaffProfileOk() {
+      return request.resource.data.diff(resource.data).affectedKeys()
+          .hasOnly(['phone', 'emergencyContact', 'presentAddress', 'permanentAddress', 'gender', 'dateOfBirth', 'updatedAt'])
+        && phoneKept('phone') && phoneKept('emergencyContact')
+        && textKept('presentAddress') && textKept('permanentAddress')
+        && onceOk('gender') && onceOk('dateOfBirth')
+        && (!('gender' in request.resource.data.diff(resource.data).affectedKeys()) || request.resource.data.gender in ['Male', 'Female'])
+        && (!('dateOfBirth' in request.resource.data.diff(resource.data).affectedKeys()) || request.resource.data.dateOfBirth is timestamp);
+    }
+
+    // Parents' details can be filled in once, so a student cannot redirect
+    // messages meant for their guardians.
+    function ownStudentProfileOk() {
+      return request.resource.data.diff(resource.data).affectedKeys()
+          .hasOnly(['contactNumber', 'presentAddress', 'permanentAddress', 'dateOfBirth', 'fatherName', 'fatherContact', 'fatherEmail',
+            'motherName', 'motherContact', 'motherEmail', 'updatedAt'])
+        && phoneKept('contactNumber') && phoneKept('fatherContact') && phoneKept('motherContact')
+        && textKept('presentAddress') && textKept('permanentAddress') && textKept('fatherName') && textKept('motherName')
+        && textKept('fatherEmail') && textKept('motherEmail')
+        && onceOk('dateOfBirth') && onceOk('fatherName') && onceOk('fatherContact') && onceOk('fatherEmail')
+        && onceOk('motherName') && onceOk('motherContact') && onceOk('motherEmail')
+        && (!('dateOfBirth' in request.resource.data.diff(resource.data).affectedKeys()) || request.resource.data.dateOfBirth is timestamp);
+    }
+
     match /users/{userDocId} {
       function own() { return signedIn() && resource.data.get('authUid', '') == request.auth.uid; }
-
-      // Account tiers the signed-in user may create or change.
-      function manageable(u) {
-        return tierOfUser(u) in (tier() == 'universityOwner' ? ['admin', 'staff', 'student'] : ['staff', 'student']);
-      }
 
       allow read: if own()
         // First sign-in of an account not yet linked to a login.
@@ -124,28 +240,146 @@ service cloud.firestore {
         || (isStudentOf(resource.data.universityId)
             && userDocId == get(/databases/$(database)/documents/students/$(myStudentDoc())).data.get('assignedMentorId', ''));
 
-      allow create: if isStaffOrAdmin(request.resource.data.universityId) && manageable(request.resource.data);
+      allow create: if userWriteOk(request.resource.data.universityId, true) && studentLinkOk(true, userDocId);
 
-      allow update: if (isStaffOrAdmin(resource.data.universityId) && sameUni()
-            && manageable(resource.data) && manageable(request.resource.data))
+      // Cheap self-service checks first, so they never run out of lookups.
+      allow update: if
+        // Clearing "must change password" after changing it.
+        (own() && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['mustChangePassword']))
+        // Own contact details and addresses.
+        || (own() && resource.data.get('accountStatus', '') != 'Suspended' && resource.data.get('roleTier', '') != 'revoked' && ownStaffProfileOk())
         // Linking a login on first sign-in.
         || (signedIn() && resource.data.get('authUid', null) == null
             && resource.data.get('email', '') == request.auth.token.email
             && request.resource.data.authUid == request.auth.uid
             && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['authUid', 'password']))
-        // Clearing "must change password" after changing it.
-        || (own() && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['mustChangePassword']));
+        || (sameUni() && userWriteOk(resource.data.universityId, false) && studentLinkOk(false, userDocId))
+        // A department renamed in Academic Management is renamed on its
+        // accounts (display name only).
+        || (request.resource.data.diff(resource.data).affectedKeys().hasOnly(['department'])
+            && sameUni() && myRoleId() in ['ROLE_ACADEMIC_ADMIN', 'ROLE_ADMIN_MEMBER'] && member(resource.data.universityId));
 
-      allow delete: if isAdmin(resource.data.universityId) && manageable(resource.data);
+      allow delete: if (myRoleId() == 'ROLE_UNIV_ADMIN' && member(resource.data.universityId) && tierOfUser(resource.data) in ['admin', 'revoked'])
+        || (myRoleId() in ['ROLE_ADMIN_MEMBER', 'ROLE_HR_ADMIN'] && member(resource.data.universityId) && tierOfUser(resource.data) == 'staff');
     }
 
     // ---- Students --------------------------------------------------------------
 
+    // Who may change what on a student record (field by field):
+    //   - profile (everything except the protected fields below): the
+    //     General / Student Administrator, the coordinator of the student's
+    //     department, or a custom position with students.edit;
+    //   - mentor assignment: the department's coordinator or a custom
+    //     position with assignments.create, and only to a Teacher;
+    //   - removing the mentor after an approved drop: the Department Head;
+    //   - risk status ("attention"): teachers (when saving marks), and the
+    //     coordinator, Department Head and Proctor (Recheck);
+    //   - mentoring score: only together with a new score history entry
+    //     that explains it (see scoreEvents).
+
+    function studentDoc(id) { return get(/databases/$(database)/documents/students/$(id)).data; }
+    function myDept() { return isDemo() ? '' : me().get('departmentId', ''); }
+
+    function protectedStudentFields() {
+      return ['universityId', 'accountUserId', 'createdAt', 'mentoringScore', 'mentoringScoreUpdatedAt', 'lastScoreEventId',
+              'attention', 'assignedMentorId', 'assignedMentorName', 'mentorAssignedAt', 'mentorDroppedAt'];
+    }
+
+    // May the signer write this change to a student record? [u] university,
+    // [oldDept] / [newDept] the record's department before and after.
+    // The inactivity request [id], as it will be after this write, is
+    // approved and about student [sid].
+    function inactiveDropApproved(id, sid) {
+      let req = getAfter(/databases/$(database)/documents/dropoutRequests/$(id)).data;
+      return req.status == 'Approved' && req.get('kind', '') == 'inactive' && req.studentDocId == sid;
+    }
+
+    function studentUpdateOk(u, oldDept, newDept, sid) {
+      let rid = myRoleId();
+      let md = myDept();
+      let ownDept = oldDept == md && newDept == md;
+      let role = customRole(rid);
+      let customOk = role.get('universityId', '') == u
+        && (role.get('defaultDataScope', 'University') != 'Department' || ownDept);
+      let perms = role.get('permissions', []);
+      let keys = request.resource.data.diff(resource.data).affectedKeys();
+      let data = request.resource.data;
+      return member(u) && (
+        // Profile, status and archiving.
+        ((rid in ['ROLE_ADMIN_MEMBER', 'ROLE_STUDENT_ADMIN'] || (rid == 'ROLE_COORD' && ownDept) || (customOk && 'students.edit' in perms))
+          && !keys.hasAny(protectedStudentFields()))
+        // Academic setup renames (a semester, batch, program or department
+        // renamed in Academic Management is renamed on its students).
+        || (rid == 'ROLE_ACADEMIC_ADMIN' && keys.hasOnly(['currentSemester', 'batch', 'program', 'department']))
+        // Assigning a mentor (only a Teacher of this university).
+        || (((rid == 'ROLE_COORD' && ownDept) || (customOk && 'assignments.create' in perms))
+          && keys.hasOnly(['assignedMentorId', 'assignedMentorName', 'mentorAssignedAt'])
+          && get(/databases/$(database)/documents/users/$(data.assignedMentorId)).data.get('roleId', '') == 'ROLE_MENTOR'
+          && get(/databases/$(database)/documents/users/$(data.assignedMentorId)).data.get('universityId', '') == u)
+        // Removing the mentor after the Department Head approves a drop.
+        || (rid == 'ROLE_DEPT_HEAD' && ownDept
+          && keys.hasOnly(['assignedMentorId', 'assignedMentorName', 'mentorAssignedAt', 'mentorDroppedAt'])
+          && !data.keys().hasAny(['assignedMentorId']))
+        // Activity: teachers record it (a meeting was held, marks given).
+        || (rid == 'ROLE_MENTOR' && keys.hasOnly(['lastActiveAt']) && data.lastActiveAt == request.time)
+        // Archiving an inactive student: the Department Head, together with
+        // approving that student's inactivity request.
+        || (rid == 'ROLE_DEPT_HEAD' && ownDept
+          && data.archived == true && data.get('archiveKind', '') == 'inactive' && data.studentStatus == 'Archived'
+          && keys.hasOnly(['assignedMentorId', 'assignedMentorName', 'mentorAssignedAt', 'mentorDroppedAt', 'archived', 'archivedAt',
+               'archiveKind', 'archiveReason', 'inactiveRequestId', 'statusBeforeArchive', 'studentStatus'])
+          && !data.keys().hasAny(['assignedMentorId'])
+          && inactiveDropApproved(data.inactiveRequestId, sid))
+        // Bringing back a student from the inactive archive: the Proctor.
+        || (rid == 'ROLE_PROCTOR' && resource.data.get('archived', false) == true && resource.data.get('archiveKind', '') == 'inactive'
+          && data.archived == false && data.studentStatus == 'Active' && data.lastActiveAt == request.time
+          && keys.hasOnly(['archived', 'archivedAt', 'archiveKind', 'archiveReason', 'inactiveRequestId', 'statusBeforeArchive',
+               'studentStatus', 'restoredAt', 'lastActiveAt']))
+        // Risk status, recalculated from marks.
+        || ((rid in ['ROLE_MENTOR', 'ROLE_PROCTOR'] || (rid in ['ROLE_COORD', 'ROLE_DEPT_HEAD'] && ownDept))
+          && keys.hasOnly(['attention']))
+        // Mentoring score: only with a brand-new history entry for this
+        // student whose result is exactly the new score.
+        || (keys.hasOnly(['mentoringScore', 'mentoringScoreUpdatedAt', 'lastScoreEventId'])
+          && data.lastScoreEventId is string
+          && !exists(/databases/$(database)/documents/scoreEvents/$(data.lastScoreEventId))
+          && getAfter(/databases/$(database)/documents/scoreEvents/$(data.lastScoreEventId)).data.studentDocId == sid
+          && getAfter(/databases/$(database)/documents/scoreEvents/$(data.lastScoreEventId)).data.scoreAfter == data.mentoringScore)
+      );
+    }
+
+    // May the signer add this student? New students start clean: full
+    // score, no risk status, no mentor.
+    function studentCreateOk(u, dept, sid) {
+      let rid = myRoleId();
+      let ownDept = dept == myDept();
+      let role = customRole(rid);
+      let customOk = role.get('universityId', '') == u
+        && (role.get('defaultDataScope', 'University') != 'Department' || ownDept)
+        && 'students.create' in role.get('permissions', []);
+      return member(u)
+        && (rid in ['ROLE_ADMIN_MEMBER', 'ROLE_STUDENT_ADMIN'] || (rid == 'ROLE_COORD' && ownDept) || customOk)
+        && request.resource.data.get('mentoringScore', 100) == 100
+        && !request.resource.data.keys().hasAny(['attention', 'assignedMentorId', 'lastScoreEventId'])
+        && (request.resource.data.get('accountUserId', '') == ''
+            || getAfter(/databases/$(database)/documents/users/$(request.resource.data.accountUserId)).data.get('studentDocId', '') == sid);
+    }
+
+    // Who may change what on a student record: see studentUpdateOk.
     match /students/{studentDocId} {
       allow read: if isStaffOrAdmin(resource.data.universityId)
         || (isStudentOf(resource.data.universityId) && studentDocId == myStudentDoc());
-      allow create: if isStaffOrAdmin(request.resource.data.universityId);
-      allow update: if isStaffOrAdmin(resource.data.universityId) && sameUni();
+      allow create: if studentCreateOk(request.resource.data.universityId, request.resource.data.get('departmentId', ''), studentDocId);
+      // The student's own activity (opening the portal).
+      allow update: if sameUni()
+        && isStudentOf(resource.data.universityId) && studentDocId == myStudentDoc()
+        && resource.data.get('archived', false) != true
+        && ((request.resource.data.diff(resource.data).affectedKeys().hasOnly(['lastActiveAt'])
+            && request.resource.data.lastActiveAt == request.time)
+          || ownStudentProfileOk());
+      allow update: if sameUni()
+        && studentUpdateOk(resource.data.universityId, resource.data.get('departmentId', ''),
+          request.resource.data.get('departmentId', ''), studentDocId);
       allow delete: if isAdmin(resource.data.universityId);
     }
 
@@ -170,6 +404,19 @@ service cloud.firestore {
       allow update: if adminUpdate();
       allow delete: if adminDelete();
     }
+    // Each university's own semesters (in order) and batches.
+    match /semesters/{id} {
+      allow read: if setupRead();
+      allow create: if adminCreate();
+      allow update: if adminUpdate();
+      allow delete: if adminDelete();
+    }
+    match /batches/{id} {
+      allow read: if setupRead();
+      allow create: if adminCreate();
+      allow update: if adminUpdate();
+      allow delete: if adminDelete();
+    }
     match /sessions/{id} {
       allow read: if setupRead();
       allow create: if adminCreate();
@@ -180,7 +427,6 @@ service cloud.firestore {
     // Courses (with their mark distribution) and assessment types: only the
     // coordinator of the record's department (and the Master Admin).
     // Admin Panel members can read them but not change them.
-    function myDept() { return isDemo() ? '' : me().get('departmentId', ''); }
     function ownDeptCoordinator(u, dept) { return member(u) && myRoleId() == 'ROLE_COORD' && dept == myDept(); }
     function deptCreate() {
       return ownDeptCoordinator(request.resource.data.universityId, request.resource.data.get('departmentId', ''));
@@ -229,9 +475,15 @@ service cloud.firestore {
     match /sections/{id} {
       allow read: if isStaffOrAdmin(resource.data.universityId)
         || (isStudentOf(resource.data.universityId) && myStudentDoc() in resource.data.studentDocIds);
-      allow create: if isStaffOrAdmin(request.resource.data.universityId);
-      allow update: if isStaffOrAdmin(resource.data.universityId) && sameUni();
-      allow delete: if isStaffOrAdmin(resource.data.universityId);
+      // Sections belong to the department: only its coordinator creates,
+      // edits or deletes them (admins no longer manage courses).
+      allow create: if deptCreate();
+      allow update: if deptUpdate()
+        // The section's own teacher enters marks and grades, nothing else.
+        || (member(resource.data.universityId) && sameUni()
+            && resource.data.get('teacherId', '') == myUserDocId()
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['grades', 'assessmentMarks']));
+      allow delete: if deptDelete();
     }
 
     match /meetings/{id} {
@@ -261,6 +513,174 @@ service cloud.firestore {
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['isUnread']);
     }
 
+    // ---- Risk zones ------------------------------------------------------------
+    // Everyone in the university reads them (marks are coloured by them). The
+    // Proctor changes any department's and the university default; Department
+    // Heads and Coordinators change their own department's.
+
+    function zoneEditor(u, dept) {
+      return isMaster() || (member(u) && (
+        myRoleId() == 'ROLE_PROCTOR'
+        || (dept != null && dept == myDept() && myRoleId() in ['ROLE_COORD', 'ROLE_DEPT_HEAD'])));
+    }
+
+    match /riskZones/{id} {
+      allow read: if member(resource.data.universityId);
+      allow create: if zoneEditor(request.resource.data.universityId, request.resource.data.get('departmentId', null))
+        && id == request.resource.data.universityId + '_' + (request.resource.data.get('departmentId', null) == null ? '_default' : request.resource.data.departmentId);
+      allow update: if zoneEditor(resource.data.universityId, resource.data.get('departmentId', null))
+        && sameUni()
+        && request.resource.data.get('departmentId', null) == resource.data.get('departmentId', null);
+      allow delete: if zoneEditor(resource.data.universityId, resource.data.get('departmentId', null));
+    }
+
+    // ---- Mentoring score ---------------------------------------------------------
+    // The history is append-only: staff add entries in their own name; nobody
+    // edits or deletes them. Students read their own history.
+
+    // Each entry is checked: written in the author's own name, by the role
+    // that owns its category, at most 100 points either way, and its
+    // "score after" is exactly the old score plus the points (never below
+    // 0) and becomes the student's score in the same write.
+    // A grade entry's sourceKey is "grade:<sectionId>": the signer must
+    // teach that section and the student must be enrolled in it.
+    function teachesInSection(ev) {
+      return ev.get('sourceKey', '').matches('grade:.+')
+        && get(/databases/$(database)/documents/sections/$(ev.sourceKey.split(':')[1])).data.get('teacherId', '') == myUserDocId()
+        && ev.studentDocId in get(/databases/$(database)/documents/sections/$(ev.sourceKey.split(':')[1])).data.get('studentDocIds', []);
+    }
+
+    match /scoreEvents/{id} {
+      // May the signer add this entry? Reads the signer, the student and
+      // the point table once each (local variables).
+      function eventOk(u) {
+        let ev = request.resource.data;
+        let student = get(/databases/$(database)/documents/students/$(ev.studentDocId)).data;
+        let after = getAfter(/databases/$(database)/documents/students/$(ev.studentDocId)).data;
+        let rid = myRoleId();
+        let inDept = student.get('departmentId', '') == myDept();
+        let hasTable = exists(/databases/$(database)/documents/scoreRules/$(u));
+        let table = hasTable ? get(/databases/$(database)/documents/scoreRules/$(u)).data.get('rules', {}) : {};
+        let proctor = hasTable && table.get('proctor', null) != null ? table.proctor.values() : [5, -5, -10, -15, 5.0, -5.0, -10.0, -15.0];
+        return member(u)
+          && ev.byId == myUserDocId()
+          && ev.points is number && ev.points >= -100 && ev.points <= 100
+          && student.universityId == u
+          // The role that owns the category; hand-given points must be
+          // exactly one of the point table's values.
+          && ((ev.category in ['teacherAcademic', 'teacherBehaviour'] && rid == 'ROLE_MENTOR' && ev.points in table.get('feedback', [-4, -2, 0, 2, 4, -4.0, -2.0, 0.0, 2.0, 4.0]))
+            || (ev.category == 'sessionRating' && rid == 'ROLE_MENTOR' && student.get('assignedMentorId', '') == myUserDocId() && ev.points in table.get('session', [-2, -1, 0, 1, 2, -2.0, -1.0, 0.0, 1.0, 2.0]))
+            || (ev.category == 'proctorRecord' && rid == 'ROLE_PROCTOR' && ev.points in proctor)
+            || (ev.category == 'grade' && ((rid == 'ROLE_MENTOR' && teachesInSection(ev)) || (rid == 'ROLE_COORD' && inDept)))
+            || (ev.category == 'riskZone' && (rid in ['ROLE_MENTOR', 'ROLE_PROCTOR'] || (rid in ['ROLE_COORD', 'ROLE_DEPT_HEAD'] && inDept))))
+          // Old score + points (never below 0) is the new score, written now.
+          && ev.scoreAfter == (student.get('mentoringScore', 100) + ev.points < 0 ? 0 : student.get('mentoringScore', 100) + ev.points)
+          && after.mentoringScore == ev.scoreAfter
+          && after.get('lastScoreEventId', '') == id;
+      }
+
+      allow read: if isStaffOrAdmin(resource.data.universityId)
+        || (isStudentOf(resource.data.universityId) && resource.data.studentDocId == myStudentDoc());
+      allow create: if eventOk(request.resource.data.universityId);
+    }
+
+    // Point table, one per university (document ID = university ID); only
+    // the Proctor changes it. A missing table may be "read" (defaults apply).
+    match /scoreRules/{uni} {
+      allow read: if signedIn() && (resource == null || member(resource.data.universityId));
+      allow create, update: if isMaster()
+        || (member(uni) && myRoleId() == 'ROLE_PROCTOR' && request.resource.data.universityId == uni);
+    }
+
+    // ---- Mentee drop requests ---------------------------------------------------
+    // A mentor asks, in their own name, to drop their own mentee while the
+    // mentee is in the serious risk zone. Only the Department Head of the
+    // student's department decides, once. Nobody deletes them.
+
+    // No activity for 60 days (counted from when the student was added until
+    // the first activity).
+    function studentInactive(sid) {
+      let s = studentDoc(sid);
+      let last = s.get('lastActiveAt', s.get('createdAt', request.time));
+      return s.get('archived', false) != true && request.time > last + duration.value(60, 'd');
+    }
+
+    match /dropoutRequests/{id} {
+      allow read: if isStaffOrAdmin(resource.data.universityId);
+      allow create: if member(request.resource.data.universityId)
+        && myRoleId() == 'ROLE_MENTOR'
+        && request.resource.data.mentorId == myUserDocId()
+        && request.resource.data.status == 'Pending'
+        && studentDoc(request.resource.data.studentDocId).universityId == request.resource.data.universityId
+        && studentDoc(request.resource.data.studentDocId).get('assignedMentorId', '') == myUserDocId()
+        && (request.resource.data.get('kind', 'risk') == 'inactive'
+          ? studentInactive(request.resource.data.studentDocId)
+          : studentDoc(request.resource.data.studentDocId).get('attention', {}).get('level', '') == 'serious');
+      allow update: if member(resource.data.universityId) && sameUni()
+        && myRoleId() == 'ROLE_DEPT_HEAD'
+        && resource.data.get('departmentId', '') == myDept()
+        && resource.data.status == 'Pending'
+        && request.resource.data.status in ['Approved', 'Declined']
+        && request.resource.data.diff(resource.data).affectedKeys()
+             .hasOnly(['status', 'decisionNote', 'decidedById', 'decidedByName', 'decidedAt']);
+    }
+
+    // ---- Coming back after being dropped as inactive -----------------------------
+    // The dropped student applies for themself; only the Proctor decides,
+    // once (or records an application made in person). Nobody deletes them.
+
+    match /reactivationRequests/{id} {
+      allow read: if isStaffOrAdmin(resource.data.universityId)
+        || (isStudentOf(resource.data.universityId) && resource.data.studentDocId == myStudentDoc());
+      allow create: if (isStudentOf(request.resource.data.universityId)
+          && request.resource.data.studentDocId == myStudentDoc()
+          && request.resource.data.status == 'Pending'
+          && request.resource.data.reason is string && request.resource.data.reason.size() >= 10
+          && studentDoc(myStudentDoc()).get('archived', false) == true
+          && studentDoc(myStudentDoc()).get('archiveKind', '') == 'inactive')
+        || (member(request.resource.data.universityId) && myRoleId() == 'ROLE_PROCTOR'
+          && request.resource.data.status == 'Approved'
+          && request.resource.data.decidedById == myUserDocId()
+          && studentDoc(request.resource.data.studentDocId).universityId == request.resource.data.universityId);
+      allow update: if member(resource.data.universityId) && sameUni()
+        && myRoleId() == 'ROLE_PROCTOR'
+        && resource.data.status == 'Pending'
+        && request.resource.data.status in ['Approved', 'Declined']
+        && request.resource.data.diff(resource.data).affectedKeys()
+             .hasOnly(['status', 'decisionNote', 'decidedById', 'decidedByName', 'decidedAt']);
+    }
+
+    // ---- Guardian messages -------------------------------------------------------
+    // A mentor records, in their own name, a message to their own mentee's
+    // guardians. Staff read them (profile, guardian card refresh). Kept as a
+    // record: nobody edits or deletes them.
+
+    match /guardianMessages/{id} {
+      allow read: if isStaffOrAdmin(resource.data.universityId);
+      allow create: if member(request.resource.data.universityId)
+        && myRoleId() == 'ROLE_MENTOR'
+        && request.resource.data.mentorId == myUserDocId()
+        && studentDoc(request.resource.data.studentDocId).universityId == request.resource.data.universityId
+        && studentDoc(request.resource.data.studentDocId).get('assignedMentorId', '') == myUserDocId()
+        && request.resource.data.body is string && request.resource.data.body.size() > 0;
+    }
+
+    // ---- Maintenance requests -------------------------------------------------
+    // Staff and admins log requests and read their own; the university's
+    // admins read all of them and update their status.
+
+    match /maintenanceRequests/{id} {
+      allow read: if isAdmin(resource.data.universityId)
+        || (isStaffOrAdmin(resource.data.universityId) && resource.data.requestedById == myUserDocId());
+      allow create: if isStaffOrAdmin(request.resource.data.universityId)
+        && request.resource.data.requestedById == myUserDocId()
+        && request.resource.data.status == 'Open';
+      allow update: if isAdmin(resource.data.universityId) && sameUni()
+        && request.resource.data.diff(resource.data).affectedKeys()
+             .hasOnly(['status', 'statusNote', 'updatedByName', 'updatedAt', 'history'])
+        && request.resource.data.status in ['Open', 'In progress', 'Done'];
+    }
+
     // ---- Audit logs (one log per university, plus "platform") ----------------
 
     match /auditLogs/{scope}/entries/{id} {
@@ -271,7 +691,8 @@ service cloud.firestore {
     // ---- Guardian cards -------------------------------------------------------------
 
     match /guardianCards/{key} {
-      // Open one card by its exact key (Student ID + date of birth); never list.
+      // Open one card by its exact key (Student ID + guardian access code,
+      // a random 8-character code); never list.
       allow get: if true;
       allow list: if isStaffOrAdmin(resource.data.universityId);
       allow create: if isStaffOrAdmin(request.resource.data.universityId);

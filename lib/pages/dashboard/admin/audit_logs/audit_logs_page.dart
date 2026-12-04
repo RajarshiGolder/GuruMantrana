@@ -1,5 +1,6 @@
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart';
+import '../../../../core/widgets/skeleton.dart';
 import '../../shared/filterable_list.dart';
 import '../../../../core/constants/app_colors.dart';
 import '../../../../core/auth/rbac_models.dart';
@@ -48,7 +49,7 @@ class _AuditLogsPageState extends State<AuditLogsPage> {
                 return Text('Error loading audit logs: ${snapshot.error}', style: const TextStyle(color: Colors.red));
               }
               if (!snapshot.hasData) {
-                return const Padding(padding: EdgeInsets.all(32), child: Center(child: CircularProgressIndicator()));
+                return const SkeletonList(rows: 6);
               }
 
               final all = snapshot.data!;

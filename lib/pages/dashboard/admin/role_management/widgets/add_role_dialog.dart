@@ -1,5 +1,7 @@
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart';
+import '../../../../../core/widgets/notice.dart';
+import '../../../../../core/forms/input_checks.dart';
 import '../../../../../core/constants/app_colors.dart';
 import '../../../../../core/auth/rbac_models.dart';
 import '../../../../../core/auth/rbac_service.dart';
@@ -73,7 +75,10 @@ class _AddRoleDialogState extends State<AddRoleDialog> {
   }
 
   Future<void> _submit() async {
-    if (!(_formKey.currentState?.validate() ?? false)) return;
+    if (!(_formKey.currentState?.validate() ?? false)) {
+      showWarning(context, formIncomplete);
+      return;
+    }
     setState(() => _isSubmitting = true);
 
     final service = UniversityAdminService();
@@ -107,13 +112,7 @@ class _AddRoleDialogState extends State<AddRoleDialog> {
       }
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(e.toString().replaceFirst('Exception: ', '')),
-            backgroundColor: Colors.redAccent,
-            behavior: SnackBarBehavior.floating,
-          ),
-        );
+        showProblem(context, e.toString().replaceFirst('Exception: ', ''));
       }
     } finally {
       if (mounted) setState(() => _isSubmitting = false);
@@ -170,7 +169,7 @@ class _AddRoleDialogState extends State<AddRoleDialog> {
                       TextFormField(
                         controller: _nameController,
                         decoration: _inputDecoration('e.g. Exam Officer'),
-                        validator: (v) => v == null || v.trim().isEmpty ? 'Required field' : null,
+                        validator: (v) => Check.text(v, 'Position name', max: 60),
                       ),
                       const SizedBox(height: 16),
                       const Text('Description', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),

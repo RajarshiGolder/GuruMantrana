@@ -1,3 +1,5 @@
+import '../data/live_query_cache.dart';
+
 /// Holds the identity and tenant (university) of the signed-in user.
 ///
 /// Every university-level read and write goes through [requireUniversityId],
@@ -37,6 +39,9 @@ class AppSession {
   String? get universityId => _universityId;
   String get fullName => _fullName ?? 'User';
 
+  /// The university's name, read at sign-in (null for the Master Admin).
+  String? universityName;
+
   bool get isSignedIn => _role != null;
 
   /// Master Admin works across all universities and has no tenant.
@@ -54,6 +59,8 @@ class AppSession {
     if (role != masterAdminRole && (universityId == null || universityId.isEmpty)) {
       throw StateError('A $role account must belong to a university.');
     }
+    // A new session starts with no shared queries from a previous user.
+    LiveQueryCache().clear();
     _role = role;
     _userId = userId;
     _universityId = role == masterAdminRole ? null : universityId;
@@ -64,9 +71,13 @@ class AppSession {
   }
 
   void clear() {
+    // Close every shared live query: the next user must not see this
+    // user's data, and closed queries stop costing reads.
+    LiveQueryCache().clear();
     _userId = null;
     _role = null;
     _universityId = null;
+    universityName = null;
     _fullName = null;
     _departmentId = null;
     _departmentName = null;

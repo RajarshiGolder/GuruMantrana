@@ -9,9 +9,20 @@ import '../../../core/session/app_session.dart';
 import '../../../core/models/section_models.dart';
 import '../../../core/services/section_service.dart';
 import '../../dashboard/shared/mentoring_widgets.dart';
+import '../../dashboard/shared/mentoring_score_widgets.dart';
+import '../../../core/models/mentoring_score.dart';
 
 class AcademicProgressPage extends StatelessWidget {
   const AcademicProgressPage({super.key});
+
+  static final _semestersKey = GlobalKey();
+  static final _coursesKey = GlobalKey();
+
+  /// Cards scroll to the part of the page they are about.
+  void _jump(GlobalKey key) {
+    final c = key.currentContext;
+    if (c != null) Scrollable.ensureVisible(c, duration: const Duration(milliseconds: 300));
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -42,18 +53,15 @@ class AcademicProgressPage extends StatelessWidget {
           LayoutBuilder(
             builder: (context, constraints) {
               int crossAxisCount = constraints.maxWidth >= 1024 ? 4 : (constraints.maxWidth >= 600 ? 2 : 1);
-              return GridView.count(
-                crossAxisCount: crossAxisCount,
-                shrinkWrap: true,
-                physics: const NeverScrollableScrollPhysics(),
-                crossAxisSpacing: 16.0,
-                mainAxisSpacing: 16.0,
-                childAspectRatio: 1.8,
+              return GridView(
+  gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(crossAxisCount: crossAxisCount, crossAxisSpacing: 12, mainAxisSpacing: 12, mainAxisExtent: SummaryStatCard.height),
+  shrinkWrap: true,
+  physics: const NeverScrollableScrollPhysics(),
                 children: [
-                  SummaryStatCard(title: 'Cumulative GPA (CGPA)', value: profile.cgpa, icon: Icons.school_outlined),
-                  SummaryStatCard(title: 'Previous Semester GPA', value: semesters.isEmpty ? '—' : semesters.last.gpa, icon: Icons.trending_up_outlined),
-                  SummaryStatCard(title: 'Credits Completed', value: '$creditsCompleted', icon: Icons.task_alt_outlined),
-                  SummaryStatCard(title: 'Current Semester', value: profile.semester, icon: Icons.calendar_month_outlined),
+                  SummaryStatCard(title: 'Cumulative GPA (CGPA)', value: profile.cgpa, icon: Icons.school_outlined, onTap: () => _jump(_semestersKey)),
+                  SummaryStatCard(title: 'Previous Semester GPA', value: semesters.isEmpty ? '—' : semesters.last.gpa, icon: Icons.trending_up_outlined, onTap: () => _jump(_semestersKey)),
+                  SummaryStatCard(title: 'Credits Completed', value: '$creditsCompleted', icon: Icons.task_alt_outlined, onTap: () => _jump(_semestersKey)),
+                  SummaryStatCard(title: 'Current Semester', value: profile.semester, icon: Icons.calendar_month_outlined, onTap: () => _jump(_coursesKey)),
                 ],
               );
             },
@@ -90,13 +98,13 @@ class AcademicProgressPage extends StatelessWidget {
           ],
 
           // Semester-wise Performance
-          const Text('Semester-Wise Performance', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w600, color: AppColors.textPrimary)),
+          Text('Semester-Wise Performance', key: _semestersKey, style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w600, color: AppColors.textPrimary)),
           const SizedBox(height: 16),
           Container(
-            padding: const EdgeInsets.all(24),
+            padding: const EdgeInsets.all(16),
             decoration: BoxDecoration(
               color: AppColors.inputBackground,
-              borderRadius: BorderRadius.circular(20),
+              borderRadius: BorderRadius.circular(14),
               border: Border.all(color: AppColors.containerBorder),
             ),
             child: semesters.isEmpty
@@ -137,9 +145,30 @@ class AcademicProgressPage extends StatelessWidget {
           const SizedBox(height: 32),
 
           // Courses the student is enrolled in this term
-          const Text('My Courses', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w600, color: AppColors.textPrimary)),
+          Text('My Courses', key: _coursesKey, style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w600, color: AppColors.textPrimary)),
           const SizedBox(height: 16),
           const _EnrolledCourses(),
+          const SizedBox(height: 32),
+
+          // Mentoring score and every change to it
+          const Text('My Mentoring Score', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w600, color: AppColors.textPrimary)),
+          const SizedBox(height: 8),
+          Text(
+            'You started with ${MentoringScore.format(ScoreRules.startScore)}. Grades, risk zones, teacher feedback, proctor records and '
+            'mentoring sessions move it. Now: ${MentoringScore.format(profile.mentoringScore)} (${MentoringScore.band(profile.mentoringScore)}).',
+            style: const TextStyle(fontSize: 13, color: AppColors.textSecondary),
+          ),
+          const SizedBox(height: 16),
+          if (StudentPortalScope.of(context).isLive && AppSession().studentDocId != null)
+            Container(
+              padding: const EdgeInsets.all(16),
+              decoration: BoxDecoration(
+                color: AppColors.inputBackground,
+                borderRadius: BorderRadius.circular(14),
+                border: Border.all(color: AppColors.containerBorder),
+              ),
+              child: ScoreHistory(studentDocId: AppSession().studentDocId!, limit: 10),
+            ),
           const SizedBox(height: 48),
         ],
       ),
@@ -189,36 +218,45 @@ class _EnrolledCoursesState extends State<_EnrolledCourses> {
               Container(
                 width: double.infinity,
                 margin: const EdgeInsets.only(bottom: 12),
-                padding: const EdgeInsets.all(20),
+                padding: const EdgeInsets.all(14),
                 decoration: BoxDecoration(
                   color: AppColors.inputBackground,
-                  borderRadius: BorderRadius.circular(16),
+                  borderRadius: BorderRadius.circular(14),
                   border: Border.all(color: AppColors.containerBorder),
                 ),
-                child: Row(
-                  children: [
-                    const Icon(Icons.menu_book_outlined, color: AppColors.textPrimary),
-                    const SizedBox(width: 14),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(s.title, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14)),
-                          Text(
-                            'Teacher: ${s.teacherName}${s.session.isEmpty ? '' : ' • ${s.session}'}',
-                            style: const TextStyle(fontSize: 12, color: AppColors.textSecondary),
-                          ),
-                        ],
-                      ),
-                    ),
+                // Phones: the grade and "View marks" go under the course name.
+                child: LayoutBuilder(builder: (context, box) {
+                  final narrow = box.maxWidth < 420;
+                  final actions = [
                     _GradeChip(grade: s.grades[AppSession().studentDocId]),
                     const SizedBox(width: 8),
                     TextButton(
                       onPressed: () => showMarksBreakdown(context, s, AppSession().studentDocId ?? ''),
                       child: const Text('View marks'),
                     ),
-                  ],
-                ),
+                  ];
+                  return Row(
+                    crossAxisAlignment: narrow ? CrossAxisAlignment.start : CrossAxisAlignment.center,
+                    children: [
+                      const Icon(Icons.menu_book_outlined, color: AppColors.textPrimary),
+                      const SizedBox(width: 14),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(s.title, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14)),
+                            Text(
+                              'Teacher: ${s.teacherName}${s.session.isEmpty ? '' : ' • ${s.session}'}',
+                              style: const TextStyle(fontSize: 12, color: AppColors.textSecondary),
+                            ),
+                            if (narrow) Padding(padding: const EdgeInsets.only(top: 8), child: Row(children: actions)),
+                          ],
+                        ),
+                      ),
+                      if (!narrow) ...actions,
+                    ],
+                  );
+                }),
               ),
           ],
           ),

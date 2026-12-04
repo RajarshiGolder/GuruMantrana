@@ -43,12 +43,18 @@ class DepartmentDropdown extends StatelessWidget {
                     ? 'No departments yet — add one in Academic Management'
                     : 'Select Department',
           ),
-          items: options
-              .map((d) => DropdownMenuItem(
-                    value: d.id,
-                    child: Text(d.label, style: const TextStyle(fontSize: 14), overflow: TextOverflow.ellipsis),
-                  ))
-              .toList(),
+          items: [
+            // When optional, the choice can be cleared (e.g. a university-wide Proctor).
+            if (!required && options.isNotEmpty)
+              const DropdownMenuItem<String>(
+                value: null,
+                child: Text('None (university-wide)', style: TextStyle(fontSize: 14, color: AppColors.textSecondary)),
+              ),
+            ...options.map((d) => DropdownMenuItem(
+                  value: d.id,
+                  child: Text(d.label, style: const TextStyle(fontSize: 14), overflow: TextOverflow.ellipsis),
+                )),
+          ],
           onChanged: empty ? null : onChanged,
           validator: (v) => v == null && required ? (empty ? 'Create a department first' : 'Required field') : null,
         ),

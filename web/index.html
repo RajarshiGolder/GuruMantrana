@@ -1,46 +1,109 @@
 <!DOCTYPE html>
-<html>
+<html lang="en">
 <head>
   <!--
-    If you are serving your web app in a path other than the root, change the
-    href value below to reflect the base path you are serving from.
-
-    The path provided below has to start and end with a slash "/" in order for
-    it to work correctly.
-
-    For more details:
-    * https://developer.mozilla.org/en-US/docs/Web/HTML/Element/base
-
-    This is a placeholder for base href that will be replaced by the value of
-    the `--base-href` argument provided to `flutter build`.
+    The base href is set by `flutter build --base-href` (default "/").
   -->
   <base href="$FLUTTER_BASE_HREF">
 
   <meta charset="UTF-8">
   <meta content="IE=Edge" http-equiv="X-UA-Compatible">
-  <meta name="description" content="Rajarshi Golder's FYDP project.">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="description" content="Guru Mantrana: student mentoring and academic monitoring for universities.">
+  <meta name="theme-color" content="#FBF7F5">
 
   <!-- iOS meta tags & icons -->
   <meta name="mobile-web-app-capable" content="yes">
-  <meta name="apple-mobile-web-app-status-bar-style" content="black">
-  <meta name="apple-mobile-web-app-title" content="mantrana">
-  <link rel="apple-touch-icon" href="icons/Icon-192.png">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="apple-mobile-web-app-title" content="Guru Mantrana">
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
 
   <!-- Favicon -->
-  <link rel="icon" type="image/png" href="favicon.png"/>
+  <link rel="icon" type="image/png" sizes="48x48" href="favicon.png?v=2">
+  <link rel="icon" type="image/png" sizes="192x192" href="icons/Icon-192.png?v=2">
+  <link rel="preload" as="image" href="icons/logo.png">
 
-  <title>mantrana</title>
+  <title>Guru Mantrana</title>
   <link rel="manifest" href="manifest.json">
+
+  <!-- Connect to the servers the app needs while it is still loading. -->
+  <link rel="preconnect" href="https://firestore.googleapis.com" crossorigin>
+  <link rel="preconnect" href="https://identitytoolkit.googleapis.com" crossorigin>
+  <link rel="preconnect" href="https://www.gstatic.com" crossorigin>
+
+  <style>
+    html, body { margin: 0; height: 100%; background: #FBF7F5; }
+    /* Shown until the app has loaded, instead of a blank page. */
+    #loading {
+      position: fixed; inset: 0; display: flex; flex-direction: column;
+      align-items: center; justify-content: center; gap: 16px;
+      font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; color: #212121;
+    }
+    #loading .mark { width: 120px; height: 120px; }
+    #loading .name { font-size: 22px; font-weight: 800; letter-spacing: 1px; }
+    #loading .bar { width: 120px; height: 4px; border-radius: 2px; background: #E8E5E1; overflow: hidden; }
+    #loading .bar::after {
+      content: ""; display: block; width: 40%; height: 100%; background: #212121;
+      animation: slide 1.1s ease-in-out infinite;
+    }
+    @keyframes slide { from { transform: translateX(-100%); } to { transform: translateX(250%); } }
+    @media (prefers-reduced-motion: reduce) { #loading .bar::after { animation: none; } }
+  </style>
 </head>
 <body>
-  <!--
-    You can customize the "flutter_bootstrap.js" script.
-    This is useful to provide a custom configuration to the Flutter loader
-    or to give the user feedback during the initialization process.
-
-    For more details:
-    * https://docs.flutter.dev/platform-integration/web/initialization
-  -->
-  <script src="flutter_bootstrap.js" async></script>
+  <div id="loading" aria-label="Loading Guru Mantrana">
+    <img class="mark" src="icons/logo.png" width="120" height="120" alt="">
+    <div class="name">Guru Mantrana</div>
+    <div class="bar"></div>
+    <noscript>Guru Mantrana needs JavaScript to run.</noscript>
+  </div>
+  <script>
+    // Remove the loading screen once Flutter has drawn its first frame.
+    window.addEventListener('flutter-first-frame', function () {
+      var el = document.getElementById('loading');
+      if (el) el.remove();
+    });
+  </script>
+  <script>
+    // One sign-in per tab: it is kept only when the page is refreshed. A new
+    // tab, a duplicated or a reopened tab starts at the sign-in page.
+    (function () {
+      var started = false;
+      function start() {
+        if (started) return;
+        started = true;
+        var s = document.createElement('script');
+        s.src = 'flutter_bootstrap.js';
+        s.async = true;
+        document.body.appendChild(s);
+      }
+      try {
+        var nav = performance.getEntriesByType('navigation')[0];
+        var refreshed = (nav && nav.type === 'reload') || document.wasDiscarded;
+        if (!refreshed) {
+          Object.keys(sessionStorage).forEach(function (k) {
+            if (k.indexOf('firebase:authUser:') === 0) sessionStorage.removeItem(k);
+          });
+        }
+        // Sign-ins saved for the whole browser by earlier versions.
+        Object.keys(localStorage).forEach(function (k) {
+          if (k.indexOf('firebase:authUser:') === 0) localStorage.removeItem(k);
+        });
+        var open = indexedDB.open('firebaseLocalStorageDb', 1);
+        open.onupgradeneeded = function () { open.result.createObjectStore('firebaseLocalStorage', { keyPath: 'fbase_key' }); };
+        open.onerror = start;
+        open.onblocked = start;
+        open.onsuccess = function () {
+          var db = open.result;
+          try {
+            var tx = db.transaction('firebaseLocalStorage', 'readwrite');
+            tx.objectStore('firebaseLocalStorage').clear();
+            tx.oncomplete = tx.onerror = tx.onabort = function () { db.close(); start(); };
+          } catch (e) { db.close(); start(); }
+        };
+        setTimeout(start, 1500);
+      } catch (e) { start(); }
+    })();
+  </script>
 </body>
 </html>

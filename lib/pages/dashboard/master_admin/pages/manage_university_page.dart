@@ -1,9 +1,12 @@
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart';
+import '../../../../core/widgets/skeleton.dart';
 import '../../shared/filterable_list.dart';
 import '../../shared/password_dialogs.dart';
 import '../../../../core/constants/app_colors.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
+import '../../shared/list_preset.dart';
+import '../../shared/mentoring_widgets.dart';
 import '../../../../core/services/master_admin_service.dart';
 import '../../shared/admin_page_header.dart';
 import '../../shared/empty_state.dart';
@@ -16,6 +19,7 @@ class ManageUniversityPage extends StatefulWidget {
 }
 
 class _ManageUniversityPageState extends State<ManageUniversityPage> {
+  final _preset = DashboardNav.take('Manage University');
 
   void _showReissueDialog(String id, String name) {
     String selectedDuration = '12 Months';
@@ -56,13 +60,13 @@ class _ManageUniversityPageState extends State<ManageUniversityPage> {
                 TextButton(onPressed: () => Navigator.pop(dialogContext), child: const Text('Cancel', style: TextStyle(color: AppColors.textSecondary))),
                 ElevatedButton(
                   onPressed: isSubmitting ? null : () async {
-                    setState(() => isSubmitting = true);
                     final months = int.parse(selectedDuration.split(' ')[0]);
-                    await MasterAdminService().reissueUniversitySubscription(id, months);
-                    if (dialogContext.mounted) {
-                      Navigator.pop(dialogContext);
-                      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Subscription extended successfully for $months months.')));
-                    }
+                    await runDialogAction(
+                      dialogContext,
+                      setBusy: (v) => setState(() => isSubmitting = v),
+                      success: 'Subscription extended for $months months.',
+                      action: () => MasterAdminService().reissueUniversitySubscription(id, months),
+                    );
                   },
                   style: ElevatedButton.styleFrom(
                     backgroundColor: AppColors.accent,
@@ -104,12 +108,12 @@ class _ManageUniversityPageState extends State<ManageUniversityPage> {
                 TextButton(onPressed: () => Navigator.pop(dialogContext), child: const Text('Cancel', style: TextStyle(color: AppColors.textSecondary))),
                 ElevatedButton(
                   onPressed: isSubmitting ? null : () async {
-                    setState(() => isSubmitting = true);
-                    await MasterAdminService().deleteUniversityTenant(id);
-                    if (dialogContext.mounted) {
-                      Navigator.pop(dialogContext);
-                      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('University tenant deleted successfully.')));
-                    }
+                    await runDialogAction(
+                      dialogContext,
+                      setBusy: (v) => setState(() => isSubmitting = v),
+                      success: 'University deleted.',
+                      action: () => MasterAdminService().deleteUniversityTenant(id),
+                    );
                   },
                   style: ElevatedButton.styleFrom(
                     backgroundColor: Colors.red.shade50,
@@ -135,15 +139,15 @@ class _ManageUniversityPageState extends State<ManageUniversityPage> {
         children: [
           const AdminPageHeader(
             title: 'Manage Universities',
-            description: 'View and manage all registered university tenants on the Mantrana platform.',
+            description: 'View and manage all registered university tenants on the Guru Mantrana platform.',
           ),
           const SizedBox(height: 16),
           
           Container(
-            padding: const EdgeInsets.all(24),
+            padding: const EdgeInsets.all(16),
             decoration: BoxDecoration(
               color: AppColors.inputBackground,
-              borderRadius: BorderRadius.circular(20),
+              borderRadius: BorderRadius.circular(14),
               border: Border.all(color: AppColors.containerBorder),
             ),
             child: Column(
@@ -155,10 +159,7 @@ class _ManageUniversityPageState extends State<ManageUniversityPage> {
                   stream: MasterAdminService().streamUniversities(),
                   builder: (context, snapshot) {
                     if (snapshot.connectionState == ConnectionState.waiting) {
-                      return const Center(child: Padding(
-                        padding: EdgeInsets.all(32.0),
-                        child: CircularProgressIndicator(),
-                      ));
+                      return const SkeletonTable();
                     }
                     if (snapshot.hasError) {
                       return Center(child: Text('Error loading universities: ${snapshot.error}', style: const TextStyle(color: Colors.red)));
@@ -185,6 +186,7 @@ class _ManageUniversityPageState extends State<ManageUniversityPage> {
                         final m = d.data() as Map<String, dynamic>;
                         return '${m['name']} ${m['contactPerson']} ${m['email']} ${d.id}';
                       },
+                      preset: _preset,
                       filters: [ListFilter('Status', (d) => '${(d.data() as Map)['status'] ?? 'Unknown'}')],
                       sorts: [
                         ListSort('Name', (d) => (d.data() as Map)['name'] as String?),

@@ -1,15 +1,18 @@
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart';
+import '../../../../core/widgets/skeleton.dart';
 import '../../shared/filterable_list.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import '../../../../core/constants/app_colors.dart';
 import '../../../../core/auth/rbac_models.dart';
 import '../../../../core/auth/rbac_service.dart';
 import '../../../../core/services/university_admin_service.dart';
+import '../../../../core/models/student_counts.dart';
 import '../../../../core/session/app_session.dart';
 import '../../shared/empty_state.dart';
 import '../../shared/no_department_notice.dart';
 import '../../shared/summary_stat_card.dart';
+import '../../shared/list_preset.dart';
 import '../widgets/assign_students_dialog.dart';
 
 /// Live overview of mentor assignments in the user's scope: counts, how many
@@ -67,24 +70,24 @@ class MentorAssignmentsPage extends StatelessWidget {
           StreamBuilder<QuerySnapshot>(
             stream: service.streamMentors(),
             builder: (context, mentorSnap) {
-              return StreamBuilder<QuerySnapshot>(
-                stream: service.streamStudents(),
+              // Totals and each mentor's load are counted on the server.
+              return FutureBuilder<List<Object?>>(
+                future: mentorSnap.hasData
+                    ? Future.wait<Object?>([service.studentCounts(), service.menteeCounts([for (final m in mentorSnap.data!.docs) m.id])])
+                    : null,
                 builder: (context, studentSnap) {
                   if (mentorSnap.hasError || studentSnap.hasError) {
                     return Text('Error loading assignments: ${mentorSnap.error ?? studentSnap.error}', style: const TextStyle(color: Colors.red));
                   }
                   if (!mentorSnap.hasData || !studentSnap.hasData) {
-                    return const Padding(padding: EdgeInsets.all(32), child: Center(child: CircularProgressIndicator()));
+                    return const SkeletonPage();
                   }
 
                   final mentors = mentorSnap.data!.docs;
-                  final students = studentSnap.data!.docs.map((d) => d.data() as Map<String, dynamic>).toList();
-                  final assigned = students.where((s) => s['assignedMentorId'] != null).length;
-                  final loads = <String, int>{};
-                  for (final s in students) {
-                    final id = s['assignedMentorId'] as String?;
-                    if (id != null) loads[id] = (loads[id] ?? 0) + 1;
-                  }
+                  final counts = studentSnap.data![0] as StudentCounts?;
+                  final loads = studentSnap.data![1] as Map<String, int>;
+                  final assigned = counts?.assigned ?? 0;
+                  final unassigned = counts?.unassigned ?? 0;
                   final maxLoad = loads.values.fold<int>(0, (a, b) => a > b ? a : b);
 
                   return Column(
@@ -93,21 +96,18 @@ class MentorAssignmentsPage extends StatelessWidget {
                       LayoutBuilder(
                         builder: (context, constraints) {
                           final count = constraints.maxWidth >= 1024 ? 4 : (constraints.maxWidth >= 600 ? 2 : 1);
-                          return GridView.count(
-                            crossAxisCount: count,
-                            shrinkWrap: true,
-                            physics: const NeverScrollableScrollPhysics(),
-                            crossAxisSpacing: 16,
-                            mainAxisSpacing: 16,
-                            childAspectRatio: 1.8,
+                          return GridView(
+  gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(crossAxisCount: count, crossAxisSpacing: 12, mainAxisSpacing: 12, mainAxisExtent: SummaryStatCard.height),
+  shrinkWrap: true,
+  physics: const NeverScrollableScrollPhysics(),
                             children: [
-                              SummaryStatCard(title: 'Assigned Students', value: '$assigned', icon: Icons.assignment_ind_outlined),
-                              SummaryStatCard(title: 'Unassigned Students', value: '${students.length - assigned}', icon: Icons.person_off_outlined),
-                              SummaryStatCard(title: 'Mentors', value: '${mentors.length}', icon: Icons.people_outline),
+                              SummaryStatCard(title: 'Assigned Students', value: '$assigned', icon: Icons.assignment_ind_outlined, onTap: DashboardNav.students({PresetKey.mentor: PresetKey.assigned})),
+                              SummaryStatCard(title: 'Unassigned Students', value: '$unassigned', icon: Icons.person_off_outlined, onTap: DashboardNav.students({PresetKey.mentor: PresetKey.unassigned})),
+                              SummaryStatCard(title: 'Mentors', value: '${mentors.length}', icon: Icons.people_outline, onTap: DashboardNav.tap(const ['Teachers', 'Mentor Information'])),
                               SummaryStatCard(
                                 title: 'Avg. Students per Mentor',
                                 value: mentors.isEmpty ? '0' : (assigned / mentors.length).toStringAsFixed(1),
-                                icon: Icons.pie_chart_outline,
+                                icon: Icons.pie_chart_outline, onTap: DashboardNav.tap(const ['Teachers', 'Mentor Information']),
                               ),
                             ],
                           );
@@ -118,10 +118,10 @@ class MentorAssignmentsPage extends StatelessWidget {
                       const SizedBox(height: 16),
                       Container(
                         width: double.infinity,
-                        padding: const EdgeInsets.all(24),
+                        padding: const EdgeInsets.all(16),
                         decoration: BoxDecoration(
                           color: AppColors.inputBackground,
-                          borderRadius: BorderRadius.circular(20),
+                          borderRadius: BorderRadius.circular(14),
                           border: Border.all(color: AppColors.containerBorder),
                         ),
                         child: mentors.isEmpty
@@ -168,7 +168,7 @@ class MentorAssignmentsPage extends StatelessWidget {
                 return Text('Error loading history: ${snapshot.error}', style: const TextStyle(color: Colors.red));
               }
               if (!snapshot.hasData) {
-                return const Padding(padding: EdgeInsets.all(24), child: Center(child: CircularProgressIndicator()));
+                return const SkeletonList();
               }
               final records = snapshot.data!.docs.map((d) => d.data() as Map<String, dynamic>).toList()
                 ..sort((a, b) {

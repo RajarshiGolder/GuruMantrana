@@ -1,5 +1,7 @@
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart';
+import '../../../core/widgets/notice.dart';
+import '../../../core/forms/input_checks.dart';
 import '../../../core/constants/app_colors.dart';
 import '../../../core/services/mentoring_service.dart';
 import '../../../core/session/app_session.dart';
@@ -40,9 +42,10 @@ class _RequestCounsellingDialogState extends State<RequestCounsellingDialog> {
       showResult(context, 'Demo accounts cannot send requests. Sign in with a real student account.', error: true);
       return;
     }
+    if (warnFirst(context, [Check.text(_subject.text, 'Subject', max: 120), Check.text(_message.text, 'Message', max: 2000)])) return;
     setState(() => _busy = true);
     try {
-      await MentoringService().requestCounselling(
+      final toMentor = await MentoringService().requestCounselling(
         studentDocId: id,
         subject: _subject.text,
         category: _category,
@@ -50,7 +53,9 @@ class _RequestCounsellingDialogState extends State<RequestCounsellingDialog> {
       );
       if (mounted) {
         Navigator.pop(context, true);
-        showResult(context, 'Counselling request sent to the mentor.');
+        showResult(context, toMentor
+            ? 'Counselling request sent to the mentor.'
+            : 'No mentor is assigned yet, so the request was sent to the department coordinator. It moves to the mentor once one is assigned.');
       }
     } catch (e) {
       if (mounted) {

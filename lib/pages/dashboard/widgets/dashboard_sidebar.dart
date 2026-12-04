@@ -1,5 +1,6 @@
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart';
+import '../../../core/widgets/app_logo.dart';
 import '../../../core/constants/app_colors.dart';
 import '../../../core/auth/rbac_service.dart';
 import '../../../core/auth/auth_service.dart';
@@ -46,46 +47,43 @@ class DashboardSidebar extends StatelessWidget {
       ),
       child: Column(
         children: [
-          const SizedBox(height: 24),
-          // Logo Area
-          Padding(
+          SizedBox(height: MediaQuery.sizeOf(context).height < 560 ? 8 : 24),
+          // Logo and name: open the dashboard
+          Semantics(
+            button: true,
+            label: 'Guru Mantrana: go to the dashboard',
+            child: InkWell(onTap: () => onItemSelected(0), child: Padding(
             padding: const EdgeInsets.symmetric(horizontal: 16),
             child: Row(
               mainAxisAlignment: isExpanded
                   ? MainAxisAlignment.start
                   : MainAxisAlignment.center,
               children: [
-                Container(
-                  width: 40,
-                  height: 40,
-                  decoration: BoxDecoration(
-                    color: AppColors.accent,
-                    borderRadius: BorderRadius.circular(12),
-                  ),
-                  child: const Center(
-                    child: Icon(Icons.school, color: AppColors.textPrimary),
-                  ),
-                ),
+                const AppLogo(size: 44),
                 if (isExpanded) ...[
-                  const SizedBox(width: 16),
+                  // The gap sits inside Expanded, so a narrow (animating) menu never overflows.
                   const Expanded(
-                    child: Text(
-                      'Mantrana',
+                    child: Padding(
+                      padding: EdgeInsets.only(left: 16),
+                      child: Text(
+                      'Guru Mantrana',
                       maxLines: 1,
                       overflow: TextOverflow.clip,
                       style: TextStyle(
-                        fontSize: 20,
+                        fontSize: 18,
                         fontWeight: FontWeight.w800,
-                        letterSpacing: 1.0,
+                        letterSpacing: 0.3,
                         color: AppColors.textPrimary,
                       ),
+                    ),
                     ),
                   ),
                 ],
               ],
             ),
+          )),
           ),
-          const SizedBox(height: 48),
+          SizedBox(height: MediaQuery.sizeOf(context).height < 560 ? 12 : 48),
           
           // Navigation Items
           Expanded(
@@ -108,7 +106,7 @@ class DashboardSidebar extends StatelessWidget {
               Navigator.of(context).pushReplacementNamed('/');
             },
           ),
-          const SizedBox(height: 24),
+          SizedBox(height: MediaQuery.sizeOf(context).height < 560 ? 8 : 24),
         ],
       ),
     );
@@ -132,18 +130,22 @@ class _SidebarItem extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return InkWell(
+    // While the menu animates between narrow and wide, the label shows only
+    // once there is room for it (no overflow mid-animation).
+    return LayoutBuilder(builder: (context, box) {
+    final wide = isExpanded && box.maxWidth >= 150;
+    final item = InkWell(
       onTap: onTap ?? () {},
       child: Container(
         height: 56,
-        padding: EdgeInsets.symmetric(horizontal: isExpanded ? 20 : 0),
+        padding: EdgeInsets.symmetric(horizontal: wide ? 14 : 0),
         margin: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
         decoration: BoxDecoration(
           color: isActive ? AppColors.accent.withValues(alpha: 0.15) : Colors.transparent,
           borderRadius: BorderRadius.circular(12),
         ),
         child: Row(
-          mainAxisAlignment: isExpanded
+          mainAxisAlignment: wide
               ? MainAxisAlignment.start
               : MainAxisAlignment.center,
           children: [
@@ -152,8 +154,8 @@ class _SidebarItem extends StatelessWidget {
               color: isActive ? AppColors.textPrimary : AppColors.textSecondary,
               size: 24,
             ),
-            if (isExpanded) ...[
-              const SizedBox(width: 16),
+            if (wide) ...[
+              const SizedBox(width: 12),
               Expanded(
                 child: Text(
                   label,
@@ -161,7 +163,7 @@ class _SidebarItem extends StatelessWidget {
                   softWrap: false,
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(
-                    fontSize: 15,
+                    fontSize: 13.5,
                     fontWeight: isActive ? FontWeight.w600 : FontWeight.w500,
                     color: isActive ? AppColors.textPrimary : AppColors.textSecondary,
                   ),
@@ -172,5 +174,8 @@ class _SidebarItem extends StatelessWidget {
         ),
       ),
     );
+    // Icon-only (narrow) menu: the label shows on hover and is read out.
+    return wide ? item : Tooltip(message: label, child: Semantics(label: label, child: item));
+    });
   }
 }

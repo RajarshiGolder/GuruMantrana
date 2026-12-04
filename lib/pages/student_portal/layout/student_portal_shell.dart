@@ -1,5 +1,6 @@
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart';
+import '../../../core/widgets/app_logo.dart';
 import '../../../../core/constants/app_colors.dart';
 import '../../../../core/widgets/geometric_background.dart';
 import '../../dashboard/widgets/notification_bell.dart';
@@ -45,9 +46,8 @@ class StudentPortalShell extends StatelessWidget {
                   selectedIndex: selectedIndex,
                   onItemSelected: (index) {
                     onItemSelected(index);
-                    if (Scaffold.of(context).isDrawerOpen) {
-                      Navigator.of(context).pop();
-                    }
+                    // Only reached from the open drawer: closing it is a pop.
+                    Navigator.of(context).pop();
                   },
                 )
               : null,
@@ -69,15 +69,22 @@ class StudentPortalShell extends StatelessWidget {
                       children: [
                         // Student Header
                         Padding(
-                          padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 16),
+                          padding: EdgeInsets.symmetric(horizontal: isMobile ? 8 : 24, vertical: isMobile ? 8 : 16),
                           child: Row(
                             children: [
                               if (isMobile) ...[
-                                IconButton(
-                                  icon: const Icon(Icons.menu, size: 28),
-                                  onPressed: () => Scaffold.of(context).openDrawer(),
+                                // Builder: a context below the Scaffold, so
+                                // Scaffold.of finds it and the menu opens.
+                                Builder(
+                                  builder: (inner) => IconButton(
+                                    icon: const Icon(Icons.menu, size: 26),
+                                    tooltip: 'Menu',
+                                    onPressed: () => Scaffold.of(inner).openDrawer(),
+                                  ),
                                 ),
-                                const SizedBox(width: 16),
+                                // The menu (with the logo) is closed on phones.
+                                const AppLogo(size: 34),
+                                const SizedBox(width: 8),
                               ],
                               if (title != null)
                                 Expanded(
@@ -112,8 +119,8 @@ class StudentPortalShell extends StatelessWidget {
                               else
                                 const Spacer(),
                               const NotificationBell(),
-                              const SizedBox(width: 16),
-                              _buildStudentHeaderBadge(context, profile),
+                              SizedBox(width: isMobile ? 4 : 16),
+                              _buildStudentHeaderBadge(context, profile, compact: isMobile),
                             ],
                           ),
                         ),
@@ -138,11 +145,27 @@ class StudentPortalShell extends StatelessWidget {
     );
   }
 
-  Widget _buildStudentHeaderBadge(BuildContext context, profile) {
+  /// [compact]: just the avatar (phones), so the top bar never overflows.
+  Widget _buildStudentHeaderBadge(BuildContext context, profile, {bool compact = false}) {
+    final avatar = CircleAvatar(
+      radius: 18,
+      backgroundColor: AppColors.accent,
+      child: Text(
+        profile.fullName.isEmpty ? '?' : profile.fullName[0],
+        style: const TextStyle(color: AppColors.textPrimary, fontWeight: FontWeight.w600),
+      ),
+    );
+    if (compact) {
+      return Tooltip(
+        message: '${profile.fullName} • ${profile.studentId}',
+        child: InkWell(onTap: onProfileTap, customBorder: const CircleBorder(), child: Padding(padding: const EdgeInsets.all(4), child: avatar)),
+      );
+    }
     return InkWell(
       onTap: onProfileTap,
       borderRadius: BorderRadius.circular(32),
       child: Container(
+        constraints: const BoxConstraints(maxWidth: 260),
         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
         decoration: BoxDecoration(
           color: AppColors.inputBackground,
@@ -152,28 +175,27 @@ class StudentPortalShell extends StatelessWidget {
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            CircleAvatar(
-              radius: 18,
-              backgroundColor: AppColors.accent,
-              child: Text(
-                profile.fullName[0],
-                style: const TextStyle(color: AppColors.textPrimary, fontWeight: FontWeight.w600),
-              ),
-            ),
+            avatar,
             const SizedBox(width: 12),
-            Column(
+            Flexible(
+              child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               mainAxisSize: MainAxisSize.min,
               children: [
                 Text(
                   profile.fullName,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
                   style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: AppColors.textPrimary),
                 ),
                 Text(
                   'Student • ${profile.studentId}',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
                   style: const TextStyle(fontSize: 11, color: AppColors.textSecondary),
                 ),
               ],
+            ),
             ),
           ],
         ),
@@ -204,37 +226,36 @@ class _StudentSidebar extends StatelessWidget {
       ),
       child: Column(
         children: [
-          const SizedBox(height: 24),
-          // Logo Area
-          Padding(
+          SizedBox(height: MediaQuery.sizeOf(context).height < 560 ? 8 : 24),
+          // Logo and name: open the dashboard
+          Semantics(
+            button: true,
+            label: 'Guru Mantrana: go to the dashboard',
+            child: InkWell(onTap: () => onItemSelected(0), child: Padding(
             padding: const EdgeInsets.symmetric(horizontal: 16),
             child: Row(
               mainAxisAlignment: isExpanded ? MainAxisAlignment.start : MainAxisAlignment.center,
               children: [
-                Container(
-                  width: 40,
-                  height: 40,
-                  decoration: BoxDecoration(
-                    color: AppColors.accent,
-                    borderRadius: BorderRadius.circular(12),
-                  ),
-                  child: const Center(child: Icon(Icons.school, color: AppColors.textPrimary)),
-                ),
+                const AppLogo(size: 44),
                 if (isExpanded) ...[
-                  const SizedBox(width: 16),
+                  // The gap sits inside Expanded, so a narrow (animating) menu never overflows.
                   const Expanded(
-                    child: Text(
-                      'Mantrana',
+                    child: Padding(
+                      padding: EdgeInsets.only(left: 16),
+                      child: Text(
+                      'Guru Mantrana',
                       maxLines: 1,
                       overflow: TextOverflow.clip,
-                      style: TextStyle(fontSize: 20, fontWeight: FontWeight.w800, letterSpacing: 1.0, color: AppColors.textPrimary),
+                      style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800, letterSpacing: 0.3, color: AppColors.textPrimary),
+                    ),
                     ),
                   ),
                 ],
               ],
             ),
+          )),
           ),
-          const SizedBox(height: 48),
+          SizedBox(height: MediaQuery.sizeOf(context).height < 560 ? 12 : 48),
 
           // Menu Items
           Expanded(
@@ -304,7 +325,7 @@ class _StudentSidebar extends StatelessWidget {
               Navigator.of(context).pushReplacementNamed('/');
             },
           ),
-          const SizedBox(height: 24),
+          SizedBox(height: MediaQuery.sizeOf(context).height < 560 ? 8 : 24),
         ],
       ),
     );
@@ -328,21 +349,25 @@ class _SidebarItem extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return InkWell(
+    // While the menu animates between narrow and wide, the label shows only
+    // once there is room for it (no overflow mid-animation).
+    return LayoutBuilder(builder: (context, box) {
+    final wide = isExpanded && box.maxWidth >= 150;
+    final item = InkWell(
       onTap: onTap ?? () {},
       child: Container(
         height: 56,
-        padding: EdgeInsets.symmetric(horizontal: isExpanded ? 20 : 0),
+        padding: EdgeInsets.symmetric(horizontal: wide ? 20 : 0),
         margin: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
         decoration: BoxDecoration(
           color: isActive ? AppColors.accent.withValues(alpha: 0.15) : Colors.transparent,
           borderRadius: BorderRadius.circular(12),
         ),
         child: Row(
-          mainAxisAlignment: isExpanded ? MainAxisAlignment.start : MainAxisAlignment.center,
+          mainAxisAlignment: wide ? MainAxisAlignment.start : MainAxisAlignment.center,
           children: [
             Icon(icon, color: isActive ? AppColors.textPrimary : AppColors.textSecondary, size: 24),
-            if (isExpanded) ...[
+            if (wide) ...[
               const SizedBox(width: 16),
               Expanded(
                 child: Text(
@@ -361,5 +386,8 @@ class _SidebarItem extends StatelessWidget {
         ),
       ),
     );
+    // Icon-only (narrow) menu: the label shows on hover and is read out.
+    return wide ? item : Tooltip(message: label, child: Semantics(label: label, child: item));
+    });
   }
 }

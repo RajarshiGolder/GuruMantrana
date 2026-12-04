@@ -1,12 +1,16 @@
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart';
+import '../../../core/widgets/skeleton.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import '../../../core/constants/app_colors.dart';
 import '../../../core/services/university_admin_service.dart';
 import '../../../core/services/audit_service.dart';
 import '../../../core/auth/rbac_models.dart';
 import '../shared/summary_stat_card.dart';
+import '../shared/list_preset.dart';
 import '../shared/empty_state.dart';
+import '../shared/scope_dialog.dart';
+import '../../../core/session/app_session.dart';
 
 class AdminPanelDashboardPage extends StatelessWidget {
   /// Opens a sidebar page by its label.
@@ -28,15 +32,13 @@ class AdminPanelDashboardPage extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           // 1. Delegated Scope Overview Stats
-          StreamBuilder<QuerySnapshot>(
-            stream: UniversityAdminService().streamEmployees(),
-            builder: (context, empSnapshot) {
-              int empCount = empSnapshot.hasData ? empSnapshot.data!.docs.length : 0;
-              return StreamBuilder<QuerySnapshot>(
-                stream: UniversityAdminService().streamStudents(),
-                builder: (context, stdSnapshot) {
-                  int stdCount = stdSnapshot.hasData ? stdSnapshot.data!.docs.length : 0;
-                  int managedRecords = empCount + stdCount;
+          // Counted on the server instead of downloading every record.
+          FutureBuilder<int>(
+            future: UniversityAdminService().countManagedRecords(),
+            builder: (context, countSnapshot) {
+              return Builder(
+                builder: (context) {
+                  final managedRecords = countSnapshot.data;
 
                   return StreamBuilder<QuerySnapshot>(
                     stream: UniversityAdminService().streamPendingUserActivations(),
@@ -51,18 +53,15 @@ class AdminPanelDashboardPage extends StatelessWidget {
                           return LayoutBuilder(
                             builder: (context, constraints) {
                               int crossAxisCount = constraints.maxWidth >= 1024 ? 4 : (constraints.maxWidth >= 600 ? 2 : 1);
-                              return GridView.count(
-                                crossAxisCount: crossAxisCount,
-                                shrinkWrap: true,
-                                physics: const NeverScrollableScrollPhysics(),
-                                crossAxisSpacing: 16.0,
-                                mainAxisSpacing: 16.0,
-                                childAspectRatio: 2.0,
+                              return GridView(
+  gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(crossAxisCount: crossAxisCount, crossAxisSpacing: 12, mainAxisSpacing: 12, mainAxisExtent: SummaryStatCard.height),
+  shrinkWrap: true,
+  physics: const NeverScrollableScrollPhysics(),
                                 children: [
-                                  SummaryStatCard(title: 'Active Departments', value: '$deptCount Depts', icon: Icons.folder_special_outlined),
-                                  SummaryStatCard(title: 'Pending Activations', value: '$pendingOps Pending', icon: Icons.pending_actions_outlined),
-                                  SummaryStatCard(title: 'Managed Records', value: '$managedRecords Records', icon: Icons.table_chart_outlined),
-                                  const SummaryStatCard(title: 'Access Scope', value: 'University', icon: Icons.domain_outlined),
+                                  SummaryStatCard(title: 'Active Departments', value: SummaryStatCard.of(deptSnapshot, '$deptCount Depts'), icon: Icons.folder_special_outlined, onTap: DashboardNav.tap(const ['Academic Management']) ?? () => showScopeDialog(context)),
+                                  SummaryStatCard(title: 'Pending Activations', value: SummaryStatCard.of(pendingSnapshot, '$pendingOps Pending'), icon: Icons.pending_actions_outlined, onTap: DashboardNav.tap(const ['User Management']) ?? () => showScopeDialog(context)),
+                                  SummaryStatCard(title: 'Managed Records', value: SummaryStatCard.of(countSnapshot, '$managedRecords Records'), icon: Icons.table_chart_outlined, onTap: DashboardNav.students() ?? () => showScopeDialog(context)),
+                                  SummaryStatCard(title: 'Access Scope', value: AppSession().universityName ?? 'University', icon: Icons.domain_outlined, onTap: () => showScopeDialog(context)),
                                 ],
                               );
                             },
@@ -140,7 +139,7 @@ class AdminPanelDashboardPage extends StatelessWidget {
             for (final (icon, label, page) in const [
               (Icons.people_outline, 'Users & Students', 'User Management'),
               (Icons.admin_panel_settings_outlined, 'Positions & Roles', 'Positions & Roles'),
-              (Icons.account_balance_outlined, 'Departments & Courses', 'Academic Management'),
+              (Icons.account_balance_outlined, 'Departments & Programs', 'Academic Management'),
               (Icons.menu_book_outlined, 'Course Sections', 'Course Sections'),
               (Icons.history_outlined, 'Audit Logs', 'Audit Logs'),
             ])
@@ -154,10 +153,10 @@ class AdminPanelDashboardPage extends StatelessWidget {
   // --- Pending Operations Queue ---
   Widget _buildPendingOperationsQueue(BuildContext context) {
     return Container(
-      padding: const EdgeInsets.all(24),
+      padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
         color: AppColors.inputBackground,
-        borderRadius: BorderRadius.circular(20),
+        borderRadius: BorderRadius.circular(14),
         border: Border.all(color: AppColors.containerBorder),
       ),
       child: Column(
@@ -169,10 +168,7 @@ class AdminPanelDashboardPage extends StatelessWidget {
             stream: UniversityAdminService().streamPendingUserActivations(),
             builder: (context, snapshot) {
               if (snapshot.connectionState == ConnectionState.waiting) {
-                return const Center(child: Padding(
-                  padding: EdgeInsets.all(16.0),
-                  child: CircularProgressIndicator(),
-                ));
+                return const SkeletonList();
               }
 
               final docs = snapshot.data?.docs ?? [];
@@ -234,10 +230,10 @@ class AdminPanelDashboardPage extends StatelessWidget {
   Widget _buildDelegatedActivityLog(BuildContext context) {
     return Container(
       width: double.infinity,
-      padding: const EdgeInsets.all(24),
+      padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
         color: AppColors.inputBackground,
-        borderRadius: BorderRadius.circular(20),
+        borderRadius: BorderRadius.circular(14),
         border: Border.all(color: AppColors.containerBorder),
       ),
       child: Column(
@@ -249,7 +245,7 @@ class AdminPanelDashboardPage extends StatelessWidget {
           StreamBuilder<List<AuditLogEntry>>(
             stream: AuditService().streamVisible(),
             builder: (context, snapshot) {
-              if (!snapshot.hasData) return const Center(child: CircularProgressIndicator());
+              if (!snapshot.hasData) return const SkeletonLines();
               final entries = snapshot.data!.take(5).toList();
               if (entries.isEmpty) {
                 return const Text('No recent activity in your areas.', style: TextStyle(fontSize: 13, color: AppColors.textSecondary));

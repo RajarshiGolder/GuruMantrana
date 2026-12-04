@@ -1,60 +1,87 @@
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart';
-import '../../../../core/models/attention.dart';
+import '../../../../core/widgets/skeleton.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import '../../../../core/constants/app_colors.dart';
 import '../../../../core/models/mentoring_models.dart';
 import '../../../../core/services/mentoring_service.dart';
 import '../../../../core/services/university_admin_service.dart';
+import '../../../../core/services/insights_service.dart';
+import '../../../../core/models/student_counts.dart';
+import '../../../../core/session/app_session.dart';
+import '../../../../core/auth/rbac_service.dart';
 import '../../shared/empty_state.dart';
+import '../widgets/insights_panel.dart';
 import '../../shared/mentoring_widgets.dart';
 import '../../shared/no_department_notice.dart';
 import '../../shared/summary_stat_card.dart';
+import '../../shared/list_preset.dart';
 
 /// Department Coordinator home: live numbers for the coordinator's
 /// department — teachers, students, mentor assignments and counselling.
 class CoordinatorDashboardPage extends StatefulWidget {
-  final ValueChanged<int> onNavigate;
+  /// Opens a sidebar page by its label.
+  final ValueChanged<String> onOpen;
 
-  const CoordinatorDashboardPage({super.key, required this.onNavigate});
+  /// Labels of the pages this user has, so missing ones are not offered.
+  final Set<String> availablePages;
+
+  const CoordinatorDashboardPage({super.key, required this.onOpen, this.availablePages = const {}});
 
   @override
   State<CoordinatorDashboardPage> createState() => _CoordinatorDashboardPageState();
 }
 
 class _CoordinatorDashboardPageState extends State<CoordinatorDashboardPage> {
-  // Sidebar positions for a coordinator (see DashboardPage): 1 Course
-  // Sections, 2 Teachers, 3 Student Management, 4 Assign Students,
-  // 5 Mentoring Activities.
-  static const _navTeachers = 2;
-  static const _navStudents = 3;
-  static const _navAssign = 4;
-  static const _navActivities = 5;
+  // Sidebar pages this home links to (by label).
+  String get _teachersPage => widget.availablePages.contains('Teachers') ? 'Teachers' : 'Mentor Information';
+  static const _studentsPage = 'Student Management';
+  static const _assignPage = 'Assign Students';
+  static const _activitiesPage = 'Mentoring Activities';
+  bool _has(String page) => widget.availablePages.contains(page);
 
   final _teachers = UniversityAdminService().streamMentors();
-  final _students = UniversityAdminService().streamStudents();
   final _requests = MentoringService().streamRequests();
+
+  /// Student numbers are counted on the server instead of loading every
+  /// student (about one read per 1,000 students per number).
+  final _counts = UniversityAdminService().studentCounts();
+  late final _departments = UniversityAdminService().streamDepartments();
+
+  @override
+  void initState() {
+    super.initState();
+    // The Head's charts start loading now, not after the page has drawn.
+    if (!UniversityAdminService().isMissingDepartment && RbacService().hasRole && RbacService().currentRole.id == RbacService.deptHeadId) {
+      InsightsService().load().ignore();
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
     if (UniversityAdminService().isMissingDepartment) return const NoDepartmentNotice();
     return StreamBuilder<QuerySnapshot>(
       stream: _teachers,
-      builder: (context, teacherSnap) => StreamBuilder<QuerySnapshot>(
-        stream: _students,
-        builder: (context, studentSnap) => LiveList<CounsellingRequest>(
+      builder: (context, teacherSnap) => FutureBuilder<StudentCounts?>(
+        // The numbers come in when they are ready: their cards pulse until then.
+        future: _counts,
+        builder: (context, countSnap) => LiveList<CounsellingRequest>(
+          skeleton: const SkeletonPage(cards: 6),
           stream: _requests,
           builder: (context, requests) {
-            if (teacherSnap.hasError || studentSnap.hasError) {
-              return Text('Could not load: ${teacherSnap.error ?? studentSnap.error}', style: const TextStyle(color: Colors.red));
+            if (teacherSnap.hasError) {
+              return Text('Could not load: ${teacherSnap.error}', style: const TextStyle(color: Colors.red));
             }
-            if (!teacherSnap.hasData || !studentSnap.hasData) {
-              return const Padding(padding: EdgeInsets.all(32), child: Center(child: CircularProgressIndicator()));
+            if (!teacherSnap.hasData) {
+              return const SkeletonPage(cards: 6);
+            }
+            final counts = countSnap.data;
+            if (counts == null && countSnap.connectionState == ConnectionState.done) {
+              return const Text('Could not count the students right now. Try again in a minute.', style: TextStyle(color: Colors.red));
             }
             final teachers = teacherSnap.data!.docs.map((d) => d.data() as Map<String, dynamic>).toList();
             final teacherIds = teacherSnap.data!.docs.map((d) => d.id).toList();
-            final students = studentSnap.data!.docs.map((d) => d.data() as Map<String, dynamic>).toList();
-            return _build(context, teachers, teacherIds, students, requests);
+            return _build(context, teachers, teacherIds, counts, requests);
           },
         ),
       ),
@@ -65,59 +92,63 @@ class _CoordinatorDashboardPageState extends State<CoordinatorDashboardPage> {
     BuildContext context,
     List<Map<String, dynamic>> teachers,
     List<String> teacherIds,
-    List<Map<String, dynamic>> students,
+    StudentCounts? counts,
     List<CounsellingRequest> requests,
   ) {
-    final assigned = students.where((s) => s['assignedMentorId'] != null).length;
-    final unassigned = students.length - assigned;
-    final serious = students.where((s) => effectiveAttentionLevel(s) == AttentionLevel.serious).length;
-    final warning = students.where((s) => effectiveAttentionLevel(s) == AttentionLevel.warning).length;
     final pending = requests.where((r) => r.isPending).length;
-
-    final menteeCounts = <String, int>{};
-    for (final s in students) {
-      final id = s['assignedMentorId'] as String?;
-      if (id != null) menteeCounts[id] = (menteeCounts[id] ?? 0) + 1;
-    }
-    final statusCounts = <String, int>{};
-    for (final s in students) {
-      final status = (s['studentStatus'] as String?) ?? 'Active';
-      statusCounts[status] = (statusCounts[status] ?? 0) + 1;
-    }
 
     return SingleChildScrollView(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          LayoutBuilder(
-            builder: (context, constraints) {
-              final count = constraints.maxWidth >= 1024 ? 3 : (constraints.maxWidth >= 600 ? 2 : 1);
-              return GridView.count(
-                crossAxisCount: count,
-                shrinkWrap: true,
-                physics: const NeverScrollableScrollPhysics(),
-                crossAxisSpacing: 16,
-                mainAxisSpacing: 16,
-                childAspectRatio: 2.2,
-                children: [
-                  SummaryStatCard(title: 'Teachers', value: '${teachers.length}', icon: Icons.badge_outlined),
-                  SummaryStatCard(title: 'Students', value: '${students.length}', icon: Icons.school_outlined),
-                  SummaryStatCard(title: 'Assigned to a Mentor', value: '$assigned', icon: Icons.assignment_ind_outlined),
-                  SummaryStatCard(title: 'Without a Mentor', value: '$unassigned', icon: Icons.person_off_outlined),
-                  SummaryStatCard(title: 'Counselling Awaiting Mentor', value: '$pending', icon: Icons.pending_actions_outlined),
-                  SummaryStatCard(title: 'Attention: Serious (<40%) / Warning (<60%)', value: '$serious / $warning', icon: Icons.warning_amber_rounded),
-                ],
-              );
-            },
+          StatCardGrid(
+            maxColumns: 5,
+            children: [
+              SummaryStatCard(title: 'Teachers', value: '${teachers.length}', icon: Icons.badge_outlined, onTap: DashboardNav.tap([_teachersPage])),
+              SummaryStatCard(title: 'Students', value: counts == null ? SummaryStatCard.loading : '${counts.total}', icon: Icons.school_outlined, onTap: DashboardNav.students()),
+              SummaryStatCard(title: 'Assigned to a Mentor', value: counts == null ? SummaryStatCard.loading : '${counts.assigned}', icon: Icons.assignment_ind_outlined, onTap: DashboardNav.students({PresetKey.mentor: PresetKey.assigned})),
+              SummaryStatCard(title: 'Without a Mentor', value: counts == null ? SummaryStatCard.loading : '${counts.unassigned}', icon: Icons.person_off_outlined, onTap: DashboardNav.students({PresetKey.mentor: PresetKey.unassigned})),
+              SummaryStatCard(title: 'Counselling Awaiting Mentor', value: '$pending', icon: Icons.pending_actions_outlined, onTap: DashboardNav.tap(const ['Mentoring Activities', 'Counselling Overview'], {PresetKey.status: CounsellingStatus.pending})),
+            ],
+          ),
+          const SizedBox(height: 20),
+          // Warning cards on their own, for the Proctor (whole university),
+          // Department Head and Coordinator (their department).
+          if (counts == null)
+            const SkeletonCards(count: 3)
+          else
+          RiskStatCards(
+            serious: counts.serious,
+            high: counts.high,
+            moderate: counts.moderate,
+            scope: UniversityAdminService().scopeDepartmentId == null
+                ? 'Across the university'
+                : (AppSession().departmentName?.isNotEmpty == true ? AppSession().departmentName! : 'Your department'),
+            onLevel: DashboardNav.students() == null ? null : (level) => DashboardNav.students({PresetKey.risk: PresetKey.level(level)})!(),
           ),
           const SizedBox(height: 24),
-          if (unassigned > 0) ...[_unassignedBanner(unassigned), const SizedBox(height: 24)],
+          if (counts != null && counts.unassigned > 0) ...[_unassignedBanner(counts.unassigned), const SizedBox(height: 24)],
           _quickActions(),
           const SizedBox(height: 24),
+          // Charts for the Department Head.
+          if (RbacService().hasRole && RbacService().currentRole.id == RbacService.deptHeadId) ...[
+            const InsightsPanel(),
+            const SizedBox(height: 24),
+          ],
+          // University-wide roles (Proctor) also see every department side by side.
+          if (UniversityAdminService().scopeDepartmentId == null) ...[
+            _departmentCard(teachers, requests),
+            const SizedBox(height: 24),
+          ],
           LayoutBuilder(
             builder: (context, constraints) {
-              final teacherCard = _teacherCard(teachers, teacherIds, menteeCounts);
-              final statusCard = _statusCard(statusCounts, students.length);
+              final teacherCard = FutureBuilder<Map<String, int>>(
+                future: UniversityAdminService().menteeCounts(teacherIds),
+                builder: (context, m) => !m.hasData && !m.hasError
+                    ? _card(title: 'Teachers & Mentee Load', onViewAll: () => widget.onOpen(_teachersPage), child: const SkeletonList(cards: false))
+                    : _teacherCard(teachers, teacherIds, m.data ?? const {}),
+              );
+              final statusCard = counts == null ? const SkeletonCharts(count: 1) : _statusCard(counts.byStatus, counts.total);
               if (constraints.maxWidth < 1024) {
                 return Column(children: [teacherCard, const SizedBox(height: 24), statusCard]);
               }
@@ -133,6 +164,75 @@ class _CoordinatorDashboardPageState extends State<CoordinatorDashboardPage> {
           ),
           const SizedBox(height: 48),
         ],
+      ),
+    );
+  }
+
+  /// One row per department: students, mentor coverage, attention and open
+  /// counselling, for roles that see the whole university. Each row's
+  /// student numbers are counted on the server.
+  Widget _departmentCard(List<Map<String, dynamic>> teachers, List<CounsellingRequest> requests) {
+    return _card(
+      title: 'By Department',
+      onViewAll: () => widget.onOpen(_has('Reports') ? 'Reports' : _studentsPage),
+      child: StreamBuilder<QuerySnapshot>(
+        stream: _departments,
+        builder: (context, deptSnap) {
+          if (!deptSnap.hasData) return const SkeletonLines();
+          final depts = deptSnap.data!.docs.toList()
+            ..sort((a, b) => '${(a.data() as Map)['name']}'.compareTo('${(b.data() as Map)['name']}'));
+          if (depts.isEmpty) {
+            return const EmptyState(icon: Icons.account_balance_outlined, message: 'No departments yet.');
+          }
+          return Table(
+            columnWidths: const {0: FlexColumnWidth(3)},
+            border: const TableBorder(horizontalInside: BorderSide(color: AppColors.border)),
+            children: [
+              TableRow(
+                children: [
+                  for (final h in ['Department', 'Students', 'Teachers', 'No mentor', 'Serious', 'High', 'Moderate', 'Open counselling'])
+                    Padding(padding: const EdgeInsets.all(8), child: Text(h, style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700))),
+                ],
+              ),
+              for (final d in depts)
+                () {
+                  final name = '${(d.data() as Map)['name'] ?? d.id}';
+                  final open = requests.where((r) => r.isPending && r.departmentId == d.id).length;
+                  final teacherCount = teachers.where((t) => t['departmentId'] == d.id).length;
+                  Widget cell(String t) => Padding(padding: const EdgeInsets.all(8), child: Text(t, style: const TextStyle(fontSize: 13)));
+                  return TableRow(children: [
+                    InkWell(
+                      onTap: DashboardNav.students({PresetKey.department: name}),
+                      child: Padding(
+                        padding: const EdgeInsets.all(8),
+                        child: Text(name, style: const TextStyle(fontSize: 13, decoration: TextDecoration.underline)),
+                      ),
+                    ),
+                    for (var i = 0; i < 6; i++)
+                      FutureBuilder<StudentCounts?>(
+                        future: UniversityAdminService().studentCounts(departmentId: d.id),
+                        builder: (context, c) {
+                          final n = c.data;
+                          if (n == null && c.connectionState != ConnectionState.done) {
+                            return const Padding(padding: EdgeInsets.all(8), child: SkeletonLines(lines: 1));
+                          }
+                          if (n == null) return cell('—');
+                          return cell([
+                            '${n.total}',
+                            '$teacherCount',
+                            '${n.unassigned}',
+                            '${n.serious}',
+                            '${n.high}',
+                            '${n.moderate}',
+                          ][i]);
+                        },
+                      ),
+                    cell('$open'),
+                  ]);
+                }(),
+            ],
+          );
+        },
       ),
     );
   }
@@ -155,7 +255,7 @@ class _CoordinatorDashboardPageState extends State<CoordinatorDashboardPage> {
               style: TextStyle(fontWeight: FontWeight.w600, color: Colors.amber.shade900, fontSize: 14),
             ),
           ),
-          cardAction('Assign Now', () => widget.onNavigate(_navAssign), primary: true),
+          if (_has(_assignPage)) cardAction('Assign Now', () => widget.onOpen(_assignPage), primary: true),
         ],
       ),
     );
@@ -166,10 +266,11 @@ class _CoordinatorDashboardPageState extends State<CoordinatorDashboardPage> {
       spacing: 12,
       runSpacing: 12,
       children: [
-        _ActionChip(icon: Icons.badge_outlined, label: 'Teachers', onTap: () => widget.onNavigate(_navTeachers)),
-        _ActionChip(icon: Icons.school_outlined, label: 'Students', onTap: () => widget.onNavigate(_navStudents)),
-        _ActionChip(icon: Icons.assignment_ind_outlined, label: 'Assign Mentors', onTap: () => widget.onNavigate(_navAssign)),
-        _ActionChip(icon: Icons.question_answer_outlined, label: 'Mentoring Activities', onTap: () => widget.onNavigate(_navActivities)),
+        if (_has(_teachersPage)) _ActionChip(icon: Icons.badge_outlined, label: 'Teachers', onTap: () => widget.onOpen(_teachersPage)),
+        if (_has(_studentsPage)) _ActionChip(icon: Icons.school_outlined, label: 'Students', onTap: () => widget.onOpen(_studentsPage)),
+        if (_has(_assignPage)) _ActionChip(icon: Icons.assignment_ind_outlined, label: 'Assign Mentors', onTap: () => widget.onOpen(_assignPage)),
+        if (_has(_activitiesPage)) _ActionChip(icon: Icons.question_answer_outlined, label: 'Mentoring Activities', onTap: () => widget.onOpen(_activitiesPage)),
+        if (_has('Reports')) _ActionChip(icon: Icons.bar_chart_outlined, label: 'Reports', onTap: () => widget.onOpen('Reports')),
       ],
     );
   }
@@ -177,10 +278,10 @@ class _CoordinatorDashboardPageState extends State<CoordinatorDashboardPage> {
   Widget _card({required String title, required VoidCallback onViewAll, required Widget child}) {
     return Container(
       width: double.infinity,
-      padding: const EdgeInsets.all(24),
+      padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
         color: AppColors.inputBackground,
-        borderRadius: BorderRadius.circular(20),
+        borderRadius: BorderRadius.circular(14),
         border: Border.all(color: AppColors.containerBorder),
       ),
       child: Column(
@@ -203,7 +304,7 @@ class _CoordinatorDashboardPageState extends State<CoordinatorDashboardPage> {
   Widget _teacherCard(List<Map<String, dynamic>> teachers, List<String> ids, Map<String, int> menteeCounts) {
     return _card(
       title: 'Teachers & Mentee Load',
-      onViewAll: () => widget.onNavigate(_navTeachers),
+      onViewAll: () => widget.onOpen(_teachersPage),
       child: teachers.isEmpty
           ? const EmptyState(icon: Icons.people_outline, message: 'No teachers in your department yet.')
           : Column(
@@ -246,18 +347,21 @@ class _CoordinatorDashboardPageState extends State<CoordinatorDashboardPage> {
         };
     return _card(
       title: 'Students by Status',
-      onViewAll: () => widget.onNavigate(_navStudents),
+      onViewAll: () => widget.onOpen(_studentsPage),
       child: total == 0
           ? const EmptyState(icon: Icons.school_outlined, message: 'No students in your department yet.')
           : Column(
               children: [
                 for (final e in entries) ...[
-                  Row(
+                  InkWell(
+                    onTap: DashboardNav.students({PresetKey.status: e.key}),
+                    child: Row(
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
-                      Text(e.key, style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w500)),
+                      Flexible(child: Text(e.key, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w500))),
                       Text('${e.value} student(s)', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: colorFor(e.key))),
                     ],
+                  ),
                   ),
                   const SizedBox(height: 6),
                   LinearProgressIndicator(

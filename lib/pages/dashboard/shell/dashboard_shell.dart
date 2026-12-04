@@ -43,9 +43,9 @@ class DashboardShell extends StatelessWidget {
                   selectedIndex: selectedIndex,
                   onItemSelected: (index) {
                     onItemSelected(index);
-                    if (Scaffold.of(context).isDrawerOpen) {
-                      Navigator.of(context).pop();
-                    }
+                    // Only reached from the open drawer: closing it is a pop.
+                    // (Scaffold.of(context) here would look above the Scaffold.)
+                    Navigator.of(context).pop();
                   },
                   items: navItems,
                 )

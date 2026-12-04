@@ -1,5 +1,6 @@
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart';
+import '../../../core/widgets/skeleton.dart';
 import '../../../core/constants/app_colors.dart';
 import '../sections/overview_statistics.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
@@ -64,10 +65,10 @@ class AdminDashboardPage extends StatelessWidget {
   Widget _buildSystemStatusOverview(BuildContext context) {
     return Container(
       width: double.infinity,
-      padding: const EdgeInsets.all(24),
+      padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
         color: AppColors.inputBackground,
-        borderRadius: BorderRadius.circular(20),
+        borderRadius: BorderRadius.circular(14),
         border: Border.all(color: AppColors.containerBorder),
       ),
       child: Column(
@@ -75,7 +76,7 @@ class AdminDashboardPage extends StatelessWidget {
         children: [
           const Text('University Status', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700, color: AppColors.textPrimary)),
           const SizedBox(height: 8),
-          const Text('Your Mantrana subscription and connection, read live.', style: TextStyle(fontSize: 13, color: AppColors.textSecondary)),
+          const Text('Your Guru Mantrana subscription and connection, read live.', style: TextStyle(fontSize: 13, color: AppColors.textSecondary)),
           const SizedBox(height: 24),
 
           // Status read from this university's record in `universities`.
@@ -85,6 +86,7 @@ class AdminDashboardPage extends StatelessWidget {
                 .doc(AppSession().requireUniversityId)
                 .snapshots(includeMetadataChanges: true),
             builder: (context, snapshot) {
+              if (!snapshot.hasData && !snapshot.hasError) return const SkeletonLines(lines: 2);
               final data = snapshot.data?.data();
               final status = snapshot.hasData ? ((data?['status'] as String?) ?? 'Not registered') : '…';
               final expiry = (data?['expiryDate'] as Timestamp?)?.toDate();
@@ -158,10 +160,10 @@ class AdminDashboardPage extends StatelessWidget {
   Widget _buildAdminPanelOverview(BuildContext context) {
     return Container(
       width: double.infinity,
-      padding: const EdgeInsets.all(24),
+      padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
         color: AppColors.inputBackground,
-        borderRadius: BorderRadius.circular(20),
+        borderRadius: BorderRadius.circular(14),
         border: Border.all(color: AppColors.containerBorder),
       ),
       child: Column(
@@ -170,7 +172,7 @@ class AdminDashboardPage extends StatelessWidget {
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              const Text('Admin Panel Management', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700, color: AppColors.textPrimary)),
+              Flexible(child: Text('Admin Panel Management', style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700, color: AppColors.textPrimary), overflow: TextOverflow.ellipsis)),
               TextButton(
                 onPressed: () => onNavigate(1), // Navigates to User Management
                 child: const Text('Manage Admins'),

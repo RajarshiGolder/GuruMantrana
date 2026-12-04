@@ -1,10 +1,12 @@
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart';
+import '../../../core/widgets/skeleton.dart';
 import '../../../core/constants/app_colors.dart';
 import '../../../core/models/assessment_models.dart';
 import '../../../core/models/attention.dart';
 import '../../../core/models/section_models.dart';
 import '../../../core/services/section_service.dart';
+import '../../../core/services/risk_zone_service.dart';
 
 /// Read-only view of one student's assessment marks in a section, for the
 /// student and their mentor.
@@ -30,16 +32,23 @@ class MarksBreakdown extends StatefulWidget {
 }
 
 class _MarksBreakdownState extends State<MarksBreakdown> {
-  late final Future<MarkDistribution> _distribution = SectionService().distributionOf(widget.section);
+  late final Future<(MarkDistribution, RiskZones)> _distribution = () async {
+    final dist = await SectionService().distributionOf(widget.section);
+    // The course department's risk zones decide the colours.
+    final zones = await RiskZoneService().forDepartment(widget.section.departmentId);
+    return (dist, zones);
+  }();
+  RiskZones _zones = RiskZones.defaults;
 
   @override
   Widget build(BuildContext context) {
-    return FutureBuilder<MarkDistribution>(
+    return FutureBuilder<(MarkDistribution, RiskZones)>(
       future: _distribution,
       builder: (context, snap) {
         if (snap.hasError) return Text('Could not load the mark distribution: ${snap.error}', style: const TextStyle(color: Colors.red));
-        if (!snap.hasData) return const Padding(padding: EdgeInsets.all(24), child: Center(child: CircularProgressIndicator()));
-        final dist = snap.data!;
+        if (!snap.hasData) return const SkeletonLines(lines: 5);
+        final (dist, zones) = snap.data!;
+        _zones = zones;
         final grade = widget.section.grades[widget.studentDocId];
         if (dist.isEmpty) {
           return Text(
@@ -49,7 +58,7 @@ class _MarksBreakdownState extends State<MarksBreakdown> {
         }
         final marks = widget.section.assessmentMarks[widget.studentDocId] ?? const {};
         final result = dist.resultFor(marks);
-        final attention = StudentAttention.evaluate(widget.studentDocId, [(widget.section, dist)]);
+        final attention = StudentAttention.evaluate(widget.studentDocId, [(widget.section, dist)], zones: zones);
         return Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -61,9 +70,9 @@ class _MarksBreakdownState extends State<MarksBreakdown> {
                 padding: const EdgeInsets.all(12),
                 decoration: BoxDecoration(color: AttentionLevel.background(attention.level), borderRadius: BorderRadius.circular(10)),
                 child: Text(
-                  attention.level == AttentionLevel.serious
-                      ? 'Serious attention: below 40% in ${attention.reasons.where((r) => r.level == AttentionLevel.serious).map((r) => r.assessment).join(', ')}. Counselling with the mentor is recommended.'
-                      : 'Warning zone: below 60% in ${attention.reasons.map((r) => r.assessment).join(', ')}.',
+                  '${AttentionLevel.categoryName(attention.level)}: '
+                  '${attention.reasons.where((r) => r.level == attention.level).map((r) => r.assessment).join(', ')}'
+                  '${attention.level == AttentionLevel.serious ? '. Counselling with the mentor is recommended.' : '.'}',
                   style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: AttentionLevel.color(attention.level)),
                 ),
               ),
@@ -119,7 +128,7 @@ class _MarksBreakdownState extends State<MarksBreakdown> {
             ),
           ),
           Builder(builder: (context) {
-            final level = score == null || c.marks <= 0 ? AttentionLevel.none : AttentionLevel.forPercent(score / c.marks * 100);
+            final level = score == null || c.marks <= 0 ? AttentionLevel.none : AttentionLevel.forPercent(score / c.marks * 100, _zones);
             return Text(
               score == null ? '— / ${formatMarks(c.marks)}' : '${formatMarks(score)} / ${formatMarks(c.marks)}',
               style: TextStyle(

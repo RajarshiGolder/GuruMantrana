@@ -3,6 +3,8 @@ import 'package:flutter/widgets.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import '../../../core/session/app_session.dart';
 import '../../../core/models/attention.dart';
+import '../../../core/models/inactivity.dart';
+import '../../../core/models/student_figures.dart';
 import '../models/student_portal_models.dart';
 import 'student_portal_demo_data.dart';
 
@@ -20,7 +22,15 @@ class StudentPortalData {
   /// Automatic attention status from assessment marks.
   final StudentAttention attention;
 
+  /// True when the student was archived for being inactive.
+  final bool paused;
+
+  /// The student's own record, for editing their contact details.
+  final Map<String, dynamic> record;
+
   const StudentPortalData({
+    this.record = const {},
+    this.paused = false,
     required this.profile,
     required this.semesters,
     required this.isLive,
@@ -59,9 +69,14 @@ class StudentPortalData {
 
       final semesters = _semesters(data);
       return StudentPortalData(
-        profile: _profile(data, mentor, mentorId, _cgpa(semesters)),
+        record: data,
+        // A CGPA entered on the record (e.g. from the university system)
+        // wins over the one worked out from semester results.
+        profile: _profile(data, mentor, mentorId,
+            StudentFigures.cgpa(data) == null ? _cgpa(semesters) : StudentFigures.format(StudentFigures.cgpa(data))),
         semesters: semesters,
         isLive: true,
+        paused: data['archived'] == true && data['archiveKind'] == archiveKindInactive,
         mentorAssignedDate: mentor.isEmpty ? '—' : _text(data, 'mentorAssignedAt'),
         attention: StudentAttention.fromMap(data['attention']),
       );
@@ -145,6 +160,8 @@ class StudentPortalData {
       assignedMentorEmail: m('email'),
       assignedMentorPhone: m('phone'),
       assignedMentorOffice: m('department'),
+      mentoringScore: (d['mentoringScore'] as num?)?.toDouble() ?? 100,
+      guardianCode: (d['guardianCode'] as String?) ?? '',
     );
   }
 }

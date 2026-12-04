@@ -16,7 +16,11 @@ class GuardianStudentProfile {
   final List<GuardianCourseGrade> grades;
   final List<GuardianMeeting> meetings;
 
+  /// Messages the mentor sent to the guardians (newest first).
+  final List<GuardianNotice> notices;
+
   const GuardianStudentProfile({
+    this.notices = const [],
     required this.studentId,
     required this.fullName,
     required this.universityName,
@@ -84,6 +88,16 @@ class GuardianMeeting {
   });
 }
 
+/// A message from the mentor to the student's guardians.
+class GuardianNotice {
+  final DateTime sentAt;
+  final String mentorName;
+  final String subject;
+  final String body;
+
+  const GuardianNotice({required this.sentAt, required this.mentorName, required this.subject, required this.body});
+}
+
 /// Saving and loading a profile as a guardian card (see GuardianCardService).
 extension GuardianProfileStorage on GuardianStudentProfile {
   Map<String, dynamic> toMap() => {
@@ -122,6 +136,15 @@ extension GuardianProfileStorage on GuardianStudentProfile {
               'mode': m.mode,
               'title': m.title,
               'agreedActions': m.agreedActions,
+            },
+        ],
+        'notices': [
+          for (final n in notices)
+            {
+              'sentAt': n.sentAt.millisecondsSinceEpoch,
+              'mentorName': n.mentorName,
+              'subject': n.subject,
+              'body': n.body,
             },
         ],
       };
@@ -166,6 +189,15 @@ GuardianStudentProfile guardianProfileFromMap(Map<String, dynamic> d) {
           mode: (m['mode'] as String?) ?? '',
           title: (m['title'] as String?) ?? 'Mentoring meeting',
           agreedActions: (m['agreedActions'] as String?) ?? '',
+        ),
+    ],
+    notices: [
+      for (final n in (d['notices'] as List? ?? const []).whereType<Map>())
+        GuardianNotice(
+          sentAt: DateTime.fromMillisecondsSinceEpoch((n['sentAt'] as num?)?.toInt() ?? 0),
+          mentorName: (n['mentorName'] as String?) ?? 'Mentor',
+          subject: (n['subject'] as String?) ?? '',
+          body: (n['body'] as String?) ?? '',
         ),
     ],
   );

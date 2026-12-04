@@ -82,8 +82,10 @@ class MyMentorPage extends StatelessWidget {
                 _buildRow('Assigned Date', portal.mentorAssignedDate),
                 const SizedBox(height: 20),
 
-                // Contact Actions
-                Row(
+                // Contact Actions (wrap onto a second line on phones)
+                Wrap(
+                  spacing: 12,
+                  runSpacing: 12,
                   children: [
                     ElevatedButton.icon(
                       onPressed: () {
@@ -99,7 +101,6 @@ class MyMentorPage extends StatelessWidget {
                       icon: const Icon(Icons.question_answer_outlined, size: 18),
                       label: const Text('Request Counselling', style: TextStyle(fontWeight: FontWeight.w600)),
                     ),
-                    const SizedBox(width: 12),
                     OutlinedButton.icon(
                       onPressed: profile.assignedMentorEmail == '—'
                           ? null
@@ -131,10 +132,10 @@ class MyMentorPage extends StatelessWidget {
           const Text('Recent Guidance & Mentoring Notes', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w600, color: AppColors.textPrimary)),
           const SizedBox(height: 16),
           Container(
-            padding: const EdgeInsets.all(20),
+            padding: const EdgeInsets.all(16),
             decoration: BoxDecoration(
               color: AppColors.inputBackground,
-              borderRadius: BorderRadius.circular(20),
+              borderRadius: BorderRadius.circular(14),
               border: Border.all(color: AppColors.containerBorder),
             ),
             child: const Row(

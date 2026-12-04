@@ -1,5 +1,8 @@
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart';
+import '../../../core/services/profile_service.dart';
+import 'profile_edit.dart';
+import '../../../core/widgets/skeleton.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import '../../../core/constants/app_colors.dart';
 import '../../../core/auth/rbac_service.dart';
@@ -37,7 +40,7 @@ class StaffProfilePage extends StatelessWidget {
         children: [
           Text('My Profile', style: Theme.of(context).textTheme.headlineMedium),
           const SizedBox(height: 8),
-          Text('Your account and employment details.', style: Theme.of(context).textTheme.bodyMedium),
+          Text('Your details. You can edit your contacts and addresses; the rest is managed by your university.', style: Theme.of(context).textTheme.bodyMedium),
           if (userId != null) ...[
             const SizedBox(height: 16),
             OutlinedButton.icon(
@@ -58,17 +61,24 @@ class StaffProfilePage extends StatelessWidget {
               _row('Note', 'This is a demo account, so it has no saved profile.'),
             ])
           else
-            FutureBuilder<DocumentSnapshot<Map<String, dynamic>>>(
-              future: FirebaseFirestore.instance.collection('users').doc(userId).get(),
+            StreamBuilder<Map<String, dynamic>?>(
+              stream: ProfileService().streamMine(),
               builder: (context, snapshot) {
                 if (snapshot.hasError) return Text('Could not load your profile: ${snapshot.error}', style: const TextStyle(color: Colors.red));
-                if (!snapshot.hasData) return const Padding(padding: EdgeInsets.all(32), child: Center(child: CircularProgressIndicator()));
-                final d = snapshot.data!.data() ?? const <String, dynamic>{};
+                if (snapshot.connectionState == ConnectionState.waiting) return const SkeletonForm();
+                final d = snapshot.data ?? const <String, dynamic>{};
                 return Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     _header(d, role.name),
-                    const SizedBox(height: 24),
+                    const SizedBox(height: 16),
+                    ProfileCompletionCard(record: d, student: false),
+                    OutlinedButton.icon(
+                      onPressed: () => showEditProfileDialog(context, d, student: false),
+                      icon: const Icon(Icons.edit_outlined, size: 18),
+                      label: const Text('Edit my details'),
+                    ),
+                    const SizedBox(height: 16),
                     _section('Personal & Contact', [
                       _row('Full Name', _text(d, 'fullName')),
                       _row('Email', _text(d, 'email')),
@@ -110,10 +120,10 @@ class StaffProfilePage extends StatelessWidget {
     final dept = _text(d, 'department');
     return Container(
       width: double.infinity,
-      padding: const EdgeInsets.all(24),
+      padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
         color: AppColors.inputBackground,
-        borderRadius: BorderRadius.circular(20),
+        borderRadius: BorderRadius.circular(14),
         border: Border.all(color: AppColors.containerBorder),
       ),
       child: Row(
@@ -142,10 +152,10 @@ class StaffProfilePage extends StatelessWidget {
   Widget _section(String title, List<Widget> rows) {
     return Container(
       width: double.infinity,
-      padding: const EdgeInsets.all(24),
+      padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
         color: AppColors.inputBackground,
-        borderRadius: BorderRadius.circular(20),
+        borderRadius: BorderRadius.circular(14),
         border: Border.all(color: AppColors.containerBorder),
       ),
       child: Column(

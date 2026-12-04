@@ -163,7 +163,7 @@ class StudentDetailDialog extends StatelessWidget {
                                 Row(
                                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                                   children: [
-                                    Text('${comp.courseCode} — ${comp.issueCategory}', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13, color: Colors.red.shade900)),
+                                    Flexible(child: Text('${comp.courseCode} — ${comp.issueCategory}', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13, color: Colors.red.shade900))),
                                     Text('${comp.timestamp.day}/${comp.timestamp.month}/${comp.timestamp.year}', style: TextStyle(fontSize: 11, color: Colors.red.shade800)),
                                   ],
                                 ),

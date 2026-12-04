@@ -1,5 +1,6 @@
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart';
+import '../../../core/widgets/app_logo.dart';
 import '../../../core/constants/app_colors.dart';
 import '../models/user_profile.dart';
 import 'profile_button.dart';
@@ -24,17 +25,19 @@ class DashboardHeader extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 16),
+      padding: EdgeInsets.symmetric(horizontal: showHamburger ? 8 : 24, vertical: showHamburger ? 8 : 16),
       child: Row(
         children: [
           if (showHamburger) ...[
             IconButton(
-              icon: const Icon(Icons.menu, size: 28),
+              icon: const Icon(Icons.menu, size: 26),
               onPressed: () {
                 Scaffold.of(context).openDrawer();
               },
             ),
-            const SizedBox(width: 16),
+            // The menu (with the logo) is closed on phones.
+            const AppLogo(size: 34),
+            const SizedBox(width: 8),
           ],
           if (title != null)
             Expanded(
@@ -69,10 +72,12 @@ class DashboardHeader extends StatelessWidget {
           else
             const Spacer(),
           const NotificationBell(),
-          const SizedBox(width: 16),
+          SizedBox(width: showHamburger ? 4 : 16),
           ProfileButton(
             user: user,
             onTap: onProfileTap,
+            // Phones (where the menu button shows): avatar only.
+            compact: showHamburger,
           ),
         ],
       ),

@@ -65,7 +65,7 @@ class CounsellingRequest {
       studentId: (d['studentId'] as String?) ?? '',
       departmentId: d['departmentId'] as String?,
       mentorId: (d['mentorId'] as String?) ?? '',
-      mentorName: (d['mentorName'] as String?) ?? 'Mentor',
+      mentorName: ((d['mentorName'] as String?) ?? '').isEmpty ? 'Not assigned yet' : d['mentorName'] as String,
       requestedByName: (d['requestedByName'] as String?) ?? '',
       requestedByRole: (d['requestedByRole'] as String?) ?? '',
       subject: (d['subject'] as String?) ?? '',

@@ -1,5 +1,6 @@
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart';
+import '../../../../core/widgets/skeleton.dart';
 import '../../shared/filterable_list.dart';
 import '../../shared/password_dialogs.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
@@ -8,12 +9,85 @@ import '../../../../core/services/university_admin_service.dart';
 import '../../shared/admin_page_header.dart';
 import '../../shared/empty_state.dart';
 import '../user_management/widgets/add_user_dialog.dart';
+import '../../shared/mentoring_widgets.dart';
 
 class ManageAdminsPage extends StatelessWidget {
   const ManageAdminsPage({super.key});
 
   void _showAddAdminDialog(BuildContext context) {
     showDialog(context: context, builder: (_) => const AddUserDialog(role: 'Admin Panel Member'));
+  }
+
+  static Future<void> _run(BuildContext context, Future<void> Function() action, String done) async {
+    try {
+      await action();
+      if (context.mounted) showResult(context, done);
+    } catch (e) {
+      if (context.mounted) showResult(context, errorText(e), error: true);
+    }
+  }
+
+  static Future<void> _confirmSuspend(BuildContext context, String docId, Map<String, dynamic> data, {required bool suspend}) async {
+    final name = '${data['fullName'] ?? 'this member'}';
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+        title: Text(suspend ? 'Suspend $name?' : 'Reactivate $name?'),
+        content: Text(
+          suspend
+              ? 'They are signed out of every request at once and cannot sign in until you reactivate the account.'
+              : 'They will be able to sign in again with their current password.',
+          style: const TextStyle(fontSize: 13),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+          ElevatedButton(onPressed: () => Navigator.pop(ctx, true), child: Text(suspend ? 'Suspend' : 'Reactivate')),
+        ],
+      ),
+    );
+    if (ok != true || !context.mounted) return;
+    await _run(context, () => UniversityAdminService().setAdminSuspended(docId, suspend), suspend ? '$name suspended.' : '$name reactivated.');
+  }
+
+  static Future<void> _confirmRevoke(BuildContext context, String docId, Map<String, dynamic> data) async {
+    final name = '${data['fullName'] ?? 'this member'}';
+    final reason = TextEditingController();
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+        title: Text('Revoke access for $name?'),
+        content: SizedBox(
+          width: 420,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text(
+                'Their admin position is removed and they can no longer sign in. '
+                'The account record and its audit history are kept, and you can reinstate them later.',
+                style: TextStyle(fontSize: 13),
+              ),
+              const SizedBox(height: 16),
+              TextField(controller: reason, decoration: mentoringInput('Reason (optional)')),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(backgroundColor: Colors.redAccent, foregroundColor: Colors.white),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Revoke'),
+          ),
+        ],
+      ),
+    );
+    final text = reason.text;
+    reason.dispose();
+    if (ok != true || !context.mounted) return;
+    await _run(context, () => UniversityAdminService().revokeAdmin(docId, reason: text), 'Access revoked for $name.');
   }
 
   @override
@@ -94,10 +168,10 @@ class ManageAdminsPage extends StatelessWidget {
   Widget _buildAdminsTable() {
     return Container(
       width: double.infinity,
-      padding: const EdgeInsets.all(24),
+      padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
         color: AppColors.inputBackground,
-        borderRadius: BorderRadius.circular(20),
+        borderRadius: BorderRadius.circular(14),
         border: Border.all(color: AppColors.containerBorder),
       ),
       child: Column(
@@ -109,10 +183,7 @@ class ManageAdminsPage extends StatelessWidget {
             stream: UniversityAdminService().streamAdminPanelMembers(),
             builder: (context, snapshot) {
               if (snapshot.connectionState == ConnectionState.waiting) {
-                return const Center(child: Padding(
-                  padding: EdgeInsets.all(32.0),
-                  child: CircularProgressIndicator(),
-                ));
+                return const SkeletonTable();
               }
               if (snapshot.hasError) {
                 return Center(child: Text('Error loading admins: ${snapshot.error}', style: const TextStyle(color: Colors.red)));
@@ -166,6 +237,8 @@ LayoutBuilder(
                         rows: docs.map((doc) {
                           final data = doc.data() as Map<String, dynamic>;
                           final isActive = data['accountStatus'] == 'Active';
+                          final isSuspended = data['accountStatus'] == 'Suspended';
+                          final isRevoked = data['roleTier'] == UniversityAdminService.revokedTier;
                           
                           return DataRow(
                             cells: [
@@ -241,16 +314,27 @@ LayoutBuilder(
                                       showDialog(context: context, builder: (_) => AddUserDialog(existingAdmin: data, docId: doc.id, role: 'Admin Panel Member'));
                                     } else if (val == 'password') {
                                       showUserPasswordDialog(context, doc.id, data);
+                                    } else if (val == 'suspend' || val == 'activate') {
+                                      _confirmSuspend(context, doc.id, data, suspend: val == 'suspend');
+                                    } else if (val == 'revoke') {
+                                      _confirmRevoke(context, doc.id, data);
+                                    } else if (val == 'reinstate') {
+                                      _run(context, () => UniversityAdminService().reinstateAdmin(doc.id), '${data['fullName'] ?? 'Member'} reinstated.');
                                     }
-                                    // Suspend/delete handlers would go here
                                   },
-                                  itemBuilder: (context) => const [
-                                    PopupMenuItem(value: 'edit', child: Text('Edit Member Profile', style: TextStyle(fontSize: 13))),
-                                    PopupMenuItem(value: 'password', child: Text('Set / Reset Password', style: TextStyle(fontSize: 13))),
-                                    PopupMenuItem(value: 'suspend', child: Text('Suspend Account', style: TextStyle(fontSize: 13))),
-                                    PopupMenuDivider(),
-                                    PopupMenuItem(value: 'delete', child: Text('Revoke Access', style: TextStyle(fontSize: 13, color: Colors.redAccent))),
-                                  ],
+                                  itemBuilder: (context) => isRevoked
+                                      ? const [
+                                          PopupMenuItem(value: 'reinstate', child: Text('Reinstate Access', style: TextStyle(fontSize: 13))),
+                                        ]
+                                      : [
+                                          const PopupMenuItem(value: 'edit', child: Text('Edit Member Profile', style: TextStyle(fontSize: 13))),
+                                          const PopupMenuItem(value: 'password', child: Text('Set / Reset Password', style: TextStyle(fontSize: 13))),
+                                          isSuspended
+                                              ? const PopupMenuItem(value: 'activate', child: Text('Reactivate Account', style: TextStyle(fontSize: 13)))
+                                              : const PopupMenuItem(value: 'suspend', child: Text('Suspend Account', style: TextStyle(fontSize: 13))),
+                                          const PopupMenuDivider(),
+                                          const PopupMenuItem(value: 'revoke', child: Text('Revoke Access', style: TextStyle(fontSize: 13, color: Colors.redAccent))),
+                                        ],
                                   icon: const Icon(Icons.more_vert, color: AppColors.textSecondary),
                                 ),
                               ),

@@ -1,5 +1,7 @@
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart';
+import '../../../../core/widgets/notice.dart';
+import '../../../../core/forms/input_checks.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import '../../../../core/constants/app_colors.dart';
 import '../../../../core/models/department_option.dart';
@@ -8,6 +10,7 @@ import '../../../../core/services/section_service.dart';
 import '../../../../core/services/university_admin_service.dart';
 import '../../shared/department_dropdown.dart';
 import '../../shared/mentoring_widgets.dart';
+import '../../shared/student_picker.dart';
 
 /// Creates or edits a course section: course, section name, session,
 /// department, teacher and enrolled students (from that department).
@@ -27,14 +30,12 @@ class _SectionDialogState extends State<SectionDialog> {
   final Set<String> _students = {};
   final _courses = UniversityAdminService().streamCourses();
   final _teachers = UniversityAdminService().streamMentors();
-  final _allStudents = UniversityAdminService().streamStudents();
 
   List<DepartmentOption> _departments = [];
   bool _loadingDepartments = true;
   String? _courseDocId;
   String? _departmentId;
   String? _teacherId;
-  String _search = '';
   bool _busy = false;
 
   bool get _isEdit => widget.existing != null;
@@ -69,8 +70,12 @@ class _SectionDialogState extends State<SectionDialog> {
   }
 
   Future<void> _submit() async {
-    if (_courseDocId == null || _departmentId == null || _teacherId == null) {
-      showResult(context, 'Choose a course, a department and a teacher.', error: true);
+    if (warnFirst(context, [
+      _courseDocId == null ? 'Course is required.' : null,
+      Check.text(_sectionName.text, 'Section', max: 30),
+      _departmentId == null ? 'Department is required.' : null,
+      _teacherId == null ? 'Teacher is required.' : null,
+    ])) {
       return;
     }
     setState(() => _busy = true);
@@ -189,55 +194,16 @@ class _SectionDialogState extends State<SectionDialog> {
               _label('Enrolled students (${_students.length})'),
               if (_departmentId == null)
                 const Text('Choose a department to list its students.', style: TextStyle(fontSize: 13, color: AppColors.textSecondary))
-              else ...[
-                TextField(
-                  decoration: mentoringInput('Search students').copyWith(prefixIcon: const Icon(Icons.search, size: 20)),
-                  onChanged: (v) => setState(() => _search = v.trim().toLowerCase()),
+              else
+                // The department's students: first 50, server search, and
+                // the enrolled ones; never the whole list.
+                StudentPicker(
+                  key: ValueKey(_departmentId),
+                  selected: _students,
+                  departmentId: _departmentId,
+                  onChanged: () => setState(() {}),
+                  maxHeight: 240,
                 ),
-                const SizedBox(height: 8),
-                Container(
-                  constraints: const BoxConstraints(maxHeight: 240),
-                  decoration: BoxDecoration(border: Border.all(color: AppColors.border), borderRadius: BorderRadius.circular(12)),
-                  child: StreamBuilder<QuerySnapshot>(
-                    stream: _allStudents,
-                    builder: (context, snapshot) {
-                      if (!snapshot.hasData) {
-                        return const Padding(padding: EdgeInsets.all(24), child: Center(child: CircularProgressIndicator()));
-                      }
-                      final students = snapshot.data!.docs.where((d) {
-                        final data = d.data() as Map<String, dynamic>;
-                        if (data['departmentId'] != _departmentId) return false;
-                        return _search.isEmpty || '${data['fullName']} ${data['studentId']}'.toLowerCase().contains(_search);
-                      }).toList();
-                      if (students.isEmpty) {
-                        return const Padding(
-                          padding: EdgeInsets.all(16),
-                          child: Text('No students in this department.', style: TextStyle(color: AppColors.textSecondary)),
-                        );
-                      }
-                      return Material(
-                        type: MaterialType.transparency,
-                        child: ListView(
-                          shrinkWrap: true,
-                          children: [
-                            for (final d in students)
-                              CheckboxListTile(
-                                dense: true,
-                                controlAffinity: ListTileControlAffinity.leading,
-                                activeColor: AppColors.accent,
-                                checkColor: AppColors.textPrimary,
-                                value: _students.contains(d.id),
-                                title: Text('${(d.data() as Map<String, dynamic>)['fullName']}'),
-                                subtitle: Text('ID: ${(d.data() as Map<String, dynamic>)['studentId'] ?? '-'}'),
-                                onChanged: (on) => setState(() => on == true ? _students.add(d.id) : _students.remove(d.id)),
-                              ),
-                          ],
-                        ),
-                      );
-                    },
-                  ),
-                ),
-              ],
             ],
           ),
         ),

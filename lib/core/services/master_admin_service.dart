@@ -201,6 +201,7 @@ class MasterAdminService {
     'roles',
     'notifications',
     'mentorAssignments',
+    'reactivationRequests',
     'counsellingRequests',
     'meetings',
     'sections',

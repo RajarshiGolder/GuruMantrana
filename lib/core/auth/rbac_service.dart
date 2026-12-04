@@ -29,15 +29,25 @@ class RbacService {
   static const coordinatorId = 'ROLE_COORD';
   static const mentorId = 'ROLE_MENTOR';
   static const studentId = 'ROLE_STUDENT';
+  static const proctorId = 'ROLE_PROCTOR';
+  static const deptHeadId = 'ROLE_DEPT_HEAD';
 
   static List<String> _crud(String module) =>
       RbacAction.all.map((a) => '$module.$a').toList();
+
+  /// View-only access shared by the Proctor (whole university) and the
+  /// Department Head (own department).
+  static const List<String> _oversightPermissions = [
+    'dashboard.view', 'students.view', 'mentors.view', 'sections.view', 'assessments.view',
+    'counselling.view', 'activities.view', 'reports.view', 'reports.export',
+    'notifications.view', 'maintenance.create', 'riskzones.manage',
+  ];
 
   static final List<RbacRole> systemRoles = [
     RbacRole(
       id: masterAdminId,
       name: 'Master Admin',
-      description: 'Mantrana platform ownership and global administration',
+      description: 'Guru Mantrana platform ownership and global administration',
       isSystem: true,
       tier: RoleTier.platform,
       home: RoleHome.master,
@@ -49,12 +59,12 @@ class RbacService {
     RbacRole(
       id: universityAdminId,
       name: 'University Admin',
-      description: 'Links the university to Mantrana and appoints Admin Panel Members',
+      description: 'Links the university to Guru Mantrana and appoints Admin Panel Members',
       isSystem: true,
       tier: RoleTier.universityOwner,
       home: RoleHome.universityAdmin,
       permissions: [
-        'dashboard.view', ..._crud('admin_panel'), 'audit.view', 'maintenance.view', 'maintenance.create',
+        'dashboard.view', ..._crud('admin_panel'), 'audit.view', 'maintenance.view', 'maintenance.create', 'maintenance.edit',
       ],
       defaultDataScope: 'University',
     ),
@@ -62,24 +72,24 @@ class RbacService {
     RbacRole(
       id: generalAdminId,
       name: 'General Administrator',
-      description: 'Full university operations: users, positions, academics and students',
+      description: 'Full university operations: users, positions, academic structure and students',
       isSystem: true,
       tier: RoleTier.admin,
       home: RoleHome.adminPanel,
       permissions: [
-        'dashboard.view', ..._crud('users'), ..._crud('roles'), ..._crud('academic'), 'assessments.view',
-        ..._crud('students'), ..._crud('sections'), 'reports.view', 'maintenance.view', 'notifications.view', 'audit.view',
+        'dashboard.view', ..._crud('users'), ..._crud('roles'), ..._crud('academic'),
+        ..._crud('students'), 'reports.view', 'reports.export', 'maintenance.view', 'maintenance.create', 'maintenance.edit', 'notifications.view', 'audit.view',
       ],
       defaultDataScope: 'University',
     ),
     RbacRole(
       id: 'ROLE_ACADEMIC_ADMIN',
       name: 'Academic Administrator',
-      description: 'Manages departments, programs, courses, and sessions',
+      description: 'Manages departments, programs, sessions and semesters',
       isSystem: true,
       tier: RoleTier.admin,
       home: RoleHome.adminPanel,
-      permissions: ['dashboard.view', ..._crud('academic'), 'assessments.view', ..._crud('sections'), 'audit.view'],
+      permissions: ['dashboard.view', ..._crud('academic'), 'maintenance.create', 'audit.view'],
       defaultDataScope: 'University',
     ),
     RbacRole(
@@ -89,7 +99,7 @@ class RbacService {
       isSystem: true,
       tier: RoleTier.admin,
       home: RoleHome.adminPanel,
-      permissions: ['dashboard.view', ..._crud('users'), ..._crud('roles'), 'audit.view'],
+      permissions: ['dashboard.view', ..._crud('users'), ..._crud('roles'), 'maintenance.create', 'audit.view'],
       defaultDataScope: 'University',
     ),
     RbacRole(
@@ -99,7 +109,7 @@ class RbacService {
       isSystem: true,
       tier: RoleTier.admin,
       home: RoleHome.adminPanel,
-      permissions: ['dashboard.view', ..._crud('students'), 'reports.view', 'audit.view'],
+      permissions: ['dashboard.view', ..._crud('students'), 'reports.view', 'reports.export', 'maintenance.create', 'audit.view'],
       defaultDataScope: 'University',
     ),
     RbacRole(
@@ -109,7 +119,7 @@ class RbacService {
       isSystem: true,
       tier: RoleTier.admin,
       home: RoleHome.adminPanel,
-      permissions: ['dashboard.view', 'reports.view', 'reports.export', 'audit.view'],
+      permissions: ['dashboard.view', 'reports.view', 'reports.export', 'maintenance.create', 'audit.view'],
       defaultDataScope: 'University',
     ),
     // --- Staff roles (created by Admin Panel Members)
@@ -122,7 +132,7 @@ class RbacService {
       home: RoleHome.coordinator,
       permissions: [
         'dashboard.view', ..._crud('mentors'), ..._crud('students'), ..._crud('assignments'), ..._crud('sections'), ..._crud('assessments'),
-        'activities.view', 'reports.view', 'notifications.view',
+        'activities.view', 'reports.view', 'reports.export', 'maintenance.create', 'notifications.view', 'riskzones.manage',
       ],
       defaultDataScope: 'Department',
     ),
@@ -135,9 +145,31 @@ class RbacService {
       home: RoleHome.mentor,
       permissions: [
         'dashboard.view', 'students.view_assigned', 'meetings.manage',
-        'counselling.manage', 'activities.view', 'notifications.view',
+        'counselling.manage', 'activities.view', 'maintenance.create', 'notifications.view',
       ],
       defaultDataScope: 'Assigned Students',
+    ),
+    // --- Oversight roles (created by Admin Panel Members): see everything in
+    // their scope, change nothing outside their own duties.
+    RbacRole(
+      id: proctorId,
+      name: 'Proctor',
+      description: 'University-wide oversight of every department: students, mentoring, results and counselling',
+      isSystem: true,
+      tier: RoleTier.staff,
+      home: RoleHome.oversight,
+      permissions: _oversightPermissions,
+      defaultDataScope: 'University',
+    ),
+    RbacRole(
+      id: deptHeadId,
+      name: 'Department Head',
+      description: 'Overview of everything in their own department: students, teachers, mentoring and results',
+      isSystem: true,
+      tier: RoleTier.staff,
+      home: RoleHome.oversight,
+      permissions: _oversightPermissions,
+      defaultDataScope: 'Department',
     ),
     RbacRole(
       id: studentId,

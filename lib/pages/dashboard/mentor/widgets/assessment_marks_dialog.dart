@@ -1,10 +1,12 @@
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart';
+import '../../../../core/forms/input_checks.dart';
 import '../../../../core/constants/app_colors.dart';
 import '../../../../core/models/assessment_models.dart';
 import '../../../../core/models/attention.dart';
 import '../../../../core/models/section_models.dart';
 import '../../../../core/services/section_service.dart';
+import '../../../../core/services/risk_zone_service.dart';
 import '../../shared/mentoring_widgets.dart';
 import 'grade_entry_dialog.dart';
 
@@ -12,12 +14,13 @@ import 'grade_entry_dialog.dart';
 /// mark distribution, otherwise the simple total-marks entry.
 Future<void> showMarksEntry(BuildContext context, CourseSection section, List<Map<String, dynamic>> students) async {
   final distribution = await SectionService().distributionOf(section);
+  final zones = await RiskZoneService().forDepartment(section.departmentId);
   if (!context.mounted) return;
   await showDialog(
     context: context,
     builder: (_) => distribution.isEmpty
         ? GradeEntryDialog(section: section, students: students)
-        : AssessmentMarksDialog(section: section, students: students, distribution: distribution),
+        : AssessmentMarksDialog(section: section, students: students, distribution: distribution, zones: zones),
   );
 }
 
@@ -28,7 +31,10 @@ class AssessmentMarksDialog extends StatefulWidget {
   final List<Map<String, dynamic>> students;
   final MarkDistribution distribution;
 
-  const AssessmentMarksDialog({super.key, required this.section, required this.students, required this.distribution});
+  /// The course department's risk zones (colours and attention levels).
+  final RiskZones zones;
+
+  const AssessmentMarksDialog({super.key, required this.section, required this.students, required this.distribution, this.zones = RiskZones.defaults});
 
   @override
   State<AssessmentMarksDialog> createState() => _AssessmentMarksDialogState();
@@ -191,8 +197,8 @@ class _AssessmentMarksDialogState extends State<AssessmentMarksDialog> {
         ),
       ),
       actions: [
-        const Text('Empty box = not in yet. Yellow: below 60%, red: below 40% (counselling is requested automatically).',
-            style: TextStyle(fontSize: 12, color: AppColors.textSecondary)),
+        Text('Empty box = not in yet. Risk zones: ${widget.zones.describe()}. Serious risk requests counselling automatically.',
+            style: const TextStyle(fontSize: 12, color: AppColors.textSecondary)),
         TextButton(onPressed: _busy ? null : () => Navigator.pop(context), child: const Text('Cancel')),
         ElevatedButton(
           onPressed: _busy ? null : _save,
@@ -202,11 +208,11 @@ class _AssessmentMarksDialogState extends State<AssessmentMarksDialog> {
     );
   }
 
-  /// Level of one entered item: below 60% / 40% of what it is marked out of.
+  /// Risk level of one entered item, as a share of what it is marked out of.
   String _itemLevel(TextEditingController f, AssessmentComponent c) {
     final v = double.tryParse(f.text.trim());
     if (v == null || c.itemOutOf <= 0) return AttentionLevel.none;
-    return AttentionLevel.forPercent(v / c.itemOutOf * 100);
+    return AttentionLevel.forPercent(v / c.itemOutOf * 100, widget.zones);
   }
 
   Widget _row(Map<String, dynamic> st) {
@@ -221,7 +227,7 @@ class _AssessmentMarksDialogState extends State<AssessmentMarksDialog> {
       for (final c in _components) {
         final s = result.scores[c.key];
         if (s == null || c.marks <= 0) continue;
-        final l = AttentionLevel.forPercent(s / c.marks * 100);
+        final l = AttentionLevel.forPercent(s / c.marks * 100, widget.zones);
         if (l != AttentionLevel.none) {
           level = AttentionLevel.worst(level, l);
           reasons.add('${c.name}: ${formatMarks(s)}/${formatMarks(c.marks)} (${(s / c.marks * 100).round()}%)');
@@ -252,12 +258,13 @@ class _AssessmentMarksDialogState extends State<AssessmentMarksDialog> {
                     controller: f,
                     textAlign: TextAlign.center,
                     keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                            inputFormatters: Typing.decimal,
                     style: const TextStyle(fontSize: 13),
                     decoration: InputDecoration(
                       isDense: true,
                       contentPadding: const EdgeInsets.symmetric(vertical: 10, horizontal: 4),
                       border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
-                      // Yellow below 60% of the item's marks, red below 40%.
+                      // Coloured by the department's risk zones.
                       filled: _itemLevel(f, c) != AttentionLevel.none,
                       fillColor: AttentionLevel.background(_itemLevel(f, c)),
                     ),

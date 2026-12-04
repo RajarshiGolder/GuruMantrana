@@ -1,5 +1,6 @@
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart';
+import '../../../../core/widgets/skeleton.dart';
 import '../../shared/filterable_list.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import '../../../../core/constants/app_colors.dart';
@@ -8,12 +9,21 @@ import '../../../../core/auth/rbac_service.dart';
 import '../../../../core/services/university_admin_service.dart';
 import '../../shared/admin_page_header.dart';
 import '../../shared/summary_stat_card.dart';
+import '../../shared/list_preset.dart';
 import 'widgets/add_role_dialog.dart';
 
 /// Lists the built-in staff roles and this university's custom positions,
 /// and lets Admin Panel Members create, edit and delete positions.
-class RoleManagementPage extends StatelessWidget {
+class RoleManagementPage extends StatefulWidget {
   const RoleManagementPage({super.key});
+
+  @override
+  State<RoleManagementPage> createState() => _RoleManagementPageState();
+}
+
+class _RoleManagementPageState extends State<RoleManagementPage> {
+  ListPreset? _preset;
+  void _show(Map<String, String> filters) => setState(() => _preset = ListPreset(filters));
 
   void _openDialog(BuildContext context, [RbacRole? existing]) {
     showDialog(
@@ -130,10 +140,7 @@ class RoleManagementPage extends StatelessWidget {
                 );
               }
               if (!snapshot.hasData) {
-                return const Padding(
-                  padding: EdgeInsets.all(32),
-                  child: Center(child: CircularProgressIndicator()),
-                );
+                return const SkeletonPage(cards: 3);
               }
 
               final custom = snapshot.data!.docs
@@ -147,17 +154,14 @@ class RoleManagementPage extends StatelessWidget {
                   LayoutBuilder(
                     builder: (context, constraints) {
                       final count = constraints.maxWidth >= 1024 ? 3 : (constraints.maxWidth >= 600 ? 2 : 1);
-                      return GridView.count(
-                        crossAxisCount: count,
-                        shrinkWrap: true,
-                        physics: const NeverScrollableScrollPhysics(),
-                        crossAxisSpacing: 16,
-                        mainAxisSpacing: 16,
-                        childAspectRatio: 2.0,
+                      return GridView(
+  gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(crossAxisCount: count, crossAxisSpacing: 12, mainAxisSpacing: 12, mainAxisExtent: SummaryStatCard.height),
+  shrinkWrap: true,
+  physics: const NeverScrollableScrollPhysics(),
                         children: [
-                          SummaryStatCard(title: 'Total Roles', value: '${systemRoles.length + custom.length}', icon: Icons.shield_outlined),
-                          SummaryStatCard(title: 'Built-in Roles', value: '${systemRoles.length}', icon: Icons.admin_panel_settings_outlined),
-                          SummaryStatCard(title: 'Custom Positions', value: '${custom.length}', icon: Icons.tune_outlined),
+                          SummaryStatCard(title: 'Total Roles', value: '${systemRoles.length + custom.length}', icon: Icons.shield_outlined, onTap: () => _show({})),
+                          SummaryStatCard(title: 'Built-in Roles', value: '${systemRoles.length}', icon: Icons.admin_panel_settings_outlined, onTap: () => _show({'Type': 'Built-in'})),
+                          SummaryStatCard(title: 'Custom Positions', value: '${custom.length}', icon: Icons.tune_outlined, onTap: () => _show({'Type': 'Custom'})),
                         ],
                       );
                     },
@@ -173,6 +177,7 @@ class RoleManagementPage extends StatelessWidget {
                   ),
                   const SizedBox(height: 16),
                   FilterableList<RbacRole>(
+                    preset: _preset,
                     items: [...custom, ...systemRoles],
                     searchHint: 'Search role or description',
                     searchText: (r) => '${r.name} ${r.description}',

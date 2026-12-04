@@ -11,7 +11,7 @@ enum RoleTier {
 }
 
 /// Which dashboard home page a role lands on.
-enum RoleHome { master, universityAdmin, adminPanel, coordinator, mentor, student, staff }
+enum RoleHome { master, universityAdmin, adminPanel, coordinator, mentor, student, staff, oversight }
 
 /// The four standard actions on a module: Read, Write (create), Edit, Delete.
 class RbacAction {
@@ -128,6 +128,8 @@ class AuditModule {
   static const assignments = 'assignments';
   static const mentoring = 'mentoring';
   static const sections = 'sections';
+  static const maintenance = 'maintenance';
+  static const reports = 'reports';
 
   static const labels = {
     universities: 'Universities',
@@ -139,5 +141,7 @@ class AuditModule {
     assignments: 'Mentor Assignments',
     mentoring: 'Counselling & Meetings',
     sections: 'Course Sections',
+    maintenance: 'Maintenance Requests',
+    reports: 'Reports',
   };
 }

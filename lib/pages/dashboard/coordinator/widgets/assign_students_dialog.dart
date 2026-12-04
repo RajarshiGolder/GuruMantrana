@@ -1,8 +1,11 @@
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart';
+import '../../../../core/widgets/notice.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
+
 import '../../../../core/constants/app_colors.dart';
 import '../../../../core/services/university_admin_service.dart';
+import '../../shared/student_picker.dart';
 
 /// Assigns a mentor to one or more students. Mentors and students come from
 /// Firestore and are limited to the coordinator's department by the service.
@@ -21,7 +24,6 @@ class _AssignStudentsDialogState extends State<AssignStudentsDialog> {
   final _remarksController = TextEditingController();
   final Set<String> _selectedStudents = {};
   String? _selectedMentorId;
-  String _search = '';
   bool _isSubmitting = false;
 
   @override
@@ -38,18 +40,12 @@ class _AssignStudentsDialogState extends State<AssignStudentsDialog> {
 
   Future<void> _submit() async {
     if (_selectedMentorId == null || _selectedStudents.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Select a mentor and at least one student.')),
-      );
+      showWarning(context, _selectedMentorId == null ? 'Mentor is required.' : 'Select at least one student.');
       return;
     }
     setState(() => _isSubmitting = true);
     try {
-      await _service.assignMentor(
-        studentDocIds: _selectedStudents.toList(),
-        mentorUserId: _selectedMentorId!,
-        remarks: _remarksController.text,
-      );
+      await _service.assignMentor(studentDocIds: _selectedStudents.toList(), mentorUserId: _selectedMentorId!, remarks: _remarksController.text);
       if (mounted) {
         Navigator.pop(context, true);
         ScaffoldMessenger.of(context).showSnackBar(
@@ -62,13 +58,7 @@ class _AssignStudentsDialogState extends State<AssignStudentsDialog> {
       }
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(e.toString().replaceFirst('Exception: ', '')),
-            backgroundColor: Colors.redAccent,
-            behavior: SnackBarBehavior.floating,
-          ),
-        );
+        showProblem(context, e.toString().replaceFirst('Exception: ', ''));
       }
     } finally {
       if (mounted) setState(() => _isSubmitting = false);
@@ -100,125 +90,70 @@ class _AssignStudentsDialogState extends State<AssignStudentsDialog> {
             Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
-                const Text('Assign Mentor', style: TextStyle(fontSize: 20, fontWeight: FontWeight.w700, color: AppColors.textPrimary)),
-                IconButton(onPressed: () => Navigator.pop(context), icon: const Icon(Icons.close, color: AppColors.textSecondary)),
+                const Text(
+                  'Assign Mentor',
+                  style: TextStyle(fontSize: 20, fontWeight: FontWeight.w700, color: AppColors.textPrimary),
+                ),
+                IconButton(
+                  onPressed: () => Navigator.pop(context),
+                  icon: const Icon(Icons.close, color: AppColors.textSecondary),
+                ),
               ],
             ),
             const SizedBox(height: 16),
-            const Text('Mentor *', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
-            const SizedBox(height: 8),
-            StreamBuilder<QuerySnapshot>(
-              stream: _service.streamMentors(),
-              builder: (context, snapshot) {
-                final mentors = snapshot.data?.docs ?? [];
-                final empty = snapshot.hasData && mentors.isEmpty;
-                return DropdownButtonFormField<String>(
-                  // ignore: deprecated_member_use
-                  value: mentors.any((m) => m.id == _selectedMentorId) ? _selectedMentorId : null,
-                  isExpanded: true,
-                  decoration: _inputDecoration(
-                    !snapshot.hasData
-                        ? 'Loading mentors...'
-                        : empty
-                            ? 'No mentors in your department yet'
-                            : 'Select a mentor',
-                  ),
-                  items: mentors.map((m) {
-                    final data = m.data() as Map<String, dynamic>;
-                    final designation = data['designation'] as String?;
-                    return DropdownMenuItem(
-                      value: m.id,
-                      child: Text(
-                        designation == null ? '${data['fullName']}' : '${data['fullName']} • $designation',
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(fontSize: 14),
-                      ),
-                    );
-                  }).toList(),
-                  onChanged: empty ? null : (v) => setState(() => _selectedMentorId = v),
-                );
-              },
-            ),
-            const SizedBox(height: 20),
-            Text('Students * (${_selectedStudents.length} selected)', style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
-            const SizedBox(height: 8),
-            TextField(
-              decoration: _inputDecoration('Search by name or student ID').copyWith(
-                prefixIcon: const Icon(Icons.search, color: AppColors.textSecondary, size: 20),
-              ),
-              onChanged: (v) => setState(() => _search = v.trim().toLowerCase()),
-            ),
-            const SizedBox(height: 8),
             Flexible(
-              child: Container(
-                constraints: const BoxConstraints(maxHeight: 260),
-                decoration: BoxDecoration(
-                  border: Border.all(color: AppColors.border),
-                  borderRadius: BorderRadius.circular(12),
-                ),
-                child: StreamBuilder<QuerySnapshot>(
-                  stream: _service.streamStudents(),
-                  builder: (context, snapshot) {
-                    if (!snapshot.hasData) {
-                      return const Padding(
-                        padding: EdgeInsets.all(24),
-                        child: Center(child: CircularProgressIndicator()),
-                      );
-                    }
-                    final students = snapshot.data!.docs.where((d) {
-                      if (_search.isEmpty) return true;
-                      final data = d.data() as Map<String, dynamic>;
-                      return '${data['fullName']} ${data['studentId']}'.toLowerCase().contains(_search);
-                    }).toList();
-                    if (students.isEmpty) {
-                      return const Padding(
-                        padding: EdgeInsets.all(24),
-                        child: Text('No students found in your department.', style: TextStyle(color: AppColors.textSecondary)),
-                      );
-                    }
-                    // CheckboxListTile needs a Material ancestor to paint.
-                    return Material(
-                      type: MaterialType.transparency,
-                      child: ListView.builder(
-                      shrinkWrap: true,
-                      itemCount: students.length,
-                      itemBuilder: (context, index) {
-                        final doc = students[index];
-                        final data = doc.data() as Map<String, dynamic>;
-                        final mentor = data['assignedMentorName'] as String?;
-                        return CheckboxListTile(
-                          dense: true,
-                          value: _selectedStudents.contains(doc.id),
-                          activeColor: AppColors.accent,
-                          checkColor: AppColors.textPrimary,
-                          controlAffinity: ListTileControlAffinity.leading,
-                          title: Text('${data['fullName'] ?? 'Unknown'}', style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w500)),
-                          subtitle: Text(
-                            'ID: ${data['studentId'] ?? '-'} • ${mentor == null ? 'Unassigned' : 'Mentor: $mentor'}',
-                            style: const TextStyle(fontSize: 12, color: AppColors.textSecondary),
+              child: SingleChildScrollView(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const Text('Mentor *', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
+                    const SizedBox(height: 8),
+                    StreamBuilder<QuerySnapshot>(
+                      stream: _service.streamMentors(),
+                      builder: (context, snapshot) {
+                        final mentors = snapshot.data?.docs ?? [];
+                        final empty = snapshot.hasData && mentors.isEmpty;
+                        return DropdownButtonFormField<String>(
+                          // ignore: deprecated_member_use
+                          value: mentors.any((m) => m.id == _selectedMentorId) ? _selectedMentorId : null,
+                          isExpanded: true,
+                          decoration: _inputDecoration(
+                            !snapshot.hasData
+                                ? 'Loading mentors...'
+                                : empty
+                                ? 'No mentors in your department yet'
+                                : 'Select a mentor',
                           ),
-                          onChanged: (checked) => setState(() {
-                            if (checked == true) {
-                              _selectedStudents.add(doc.id);
-                            } else {
-                              _selectedStudents.remove(doc.id);
-                            }
-                          }),
+                          items: mentors.map((m) {
+                            final data = m.data() as Map<String, dynamic>;
+                            final designation = data['designation'] as String?;
+                            return DropdownMenuItem(
+                              value: m.id,
+                              child: Text(
+                                designation == null ? '${data['fullName']}' : '${data['fullName']} • $designation',
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(fontSize: 14),
+                              ),
+                            );
+                          }).toList(),
+                          onChanged: empty ? null : (v) => setState(() => _selectedMentorId = v),
                         );
                       },
                     ),
-                    );
-                  },
+                    const SizedBox(height: 20),
+                    Text('Students * (${_selectedStudents.length} selected)', style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
+                    const SizedBox(height: 8),
+                    // First 50 students, server search and the ticked ones; never
+                    // the whole list.
+                    StudentPicker(selected: _selectedStudents, onChanged: () => setState(() {}), maxHeight: 240),
+                    const SizedBox(height: 20),
+                    const Text('Remarks', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
+                    const SizedBox(height: 8),
+                    TextField(controller: _remarksController, maxLines: 2, decoration: _inputDecoration('Reason for this assignment (optional)')),
+                  ],
                 ),
               ),
-            ),
-            const SizedBox(height: 20),
-            const Text('Remarks', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
-            const SizedBox(height: 8),
-            TextField(
-              controller: _remarksController,
-              maxLines: 2,
-              decoration: _inputDecoration('Reason for this assignment (optional)'),
             ),
             const SizedBox(height: 24),
             Row(
@@ -256,9 +191,18 @@ class _AssignStudentsDialogState extends State<AssignStudentsDialog> {
       filled: true,
       fillColor: AppColors.inputBackground,
       contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
-      border: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: const BorderSide(color: AppColors.border)),
-      enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: const BorderSide(color: AppColors.border)),
-      focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: const BorderSide(color: AppColors.textPrimary, width: 1.5)),
+      border: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(12),
+        borderSide: const BorderSide(color: AppColors.border),
+      ),
+      enabledBorder: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(12),
+        borderSide: const BorderSide(color: AppColors.border),
+      ),
+      focusedBorder: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(12),
+        borderSide: const BorderSide(color: AppColors.textPrimary, width: 1.5),
+      ),
     );
   }
 }

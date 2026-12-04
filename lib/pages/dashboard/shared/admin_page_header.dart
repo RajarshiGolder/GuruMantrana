@@ -1,6 +1,7 @@
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart';
 
+/// Page title and description. Smaller, with less space below, on phones.
 class AdminPageHeader extends StatelessWidget {
   final String title;
   final String description;
@@ -13,19 +14,19 @@ class AdminPageHeader extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final narrow = MediaQuery.sizeOf(context).width < 600;
+    final theme = Theme.of(context).textTheme;
+    final titleStyle = theme.headlineMedium;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Text(
           title,
-          style: Theme.of(context).textTheme.headlineMedium,
+          style: narrow ? titleStyle?.copyWith(fontSize: (titleStyle.fontSize ?? 28) * 0.8) : titleStyle,
         ),
-        const SizedBox(height: 8),
-        Text(
-          description,
-          style: Theme.of(context).textTheme.bodyMedium,
-        ),
-        const SizedBox(height: 32),
+        SizedBox(height: narrow ? 4 : 8),
+        Text(description, style: theme.bodyMedium),
+        SizedBox(height: narrow ? 20 : 32),
       ],
     );
   }

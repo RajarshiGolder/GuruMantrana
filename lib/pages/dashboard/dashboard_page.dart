@@ -1,5 +1,7 @@
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart';
+import 'shared/profile_edit.dart';
+import '../../core/widgets/skeleton.dart';
 import '../../core/auth/rbac_models.dart';
 import '../../core/auth/rbac_service.dart';
 import '../../core/session/app_session.dart';
@@ -8,15 +10,26 @@ import 'models/user_profile.dart';
 import 'navigation/dashboard_nav_item.dart';
 import 'shell/dashboard_shell.dart';
 import 'shared/staff_profile_page.dart';
+import 'shared/list_preset.dart';
+import 'shared/inactive_students_page.dart';
+import '../../core/auth/auth_service.dart';
+import '../../core/services/inactivity_service.dart';
 
 // Master Admin Pages
 import 'master_admin/pages/master_dashboard_page.dart';
 import 'master_admin/pages/new_university_page.dart';
 import 'master_admin/pages/manage_university_page.dart';
+import 'admin/maintenance/maintenance_page.dart';
+import 'admin/reports/reports_page.dart';
+import 'shared/risk_zones_page.dart';
+import 'shared/score_rules_page.dart';
+import 'shared/dropout_widgets.dart';
+import '../../core/services/dropout_service.dart';
 
 // Admin Pages
 import 'pages/admin_dashboard_page.dart';
 import 'shared/courses_assessments_page.dart';
+import 'shared/notification_target.dart';
 import 'pages/admin_panel_dashboard_page.dart';
 import 'pages/staff_home_page.dart';
 import 'admin/manage_admins/manage_admins_page.dart';
@@ -91,9 +104,14 @@ class _DashboardPageState extends State<DashboardPage> {
   /// by name instead of by position (which differs between roles).
   List<String> _navLabels = const [];
 
+  int _visit = 0;
+
   void _openPage(String label) {
     final index = _navLabels.indexOf(label);
-    if (index >= 0) _onNavigate(index);
+    if (index < 0) return;
+    // A new visit, so a page that is already open applies the new filters.
+    _visit++;
+    _onNavigate(index);
   }
 
   void _onNavigate(int index) {
@@ -103,7 +121,7 @@ class _DashboardPageState extends State<DashboardPage> {
   @override
   Widget build(BuildContext context) {
     if (!_ready) {
-      return const Scaffold(body: Center(child: CircularProgressIndicator()));
+      return const SkeletonScreen();
     }
 
     final rbac = RbacService();
@@ -190,17 +208,34 @@ class _DashboardPageState extends State<DashboardPage> {
         add(Icons.event_note_outlined, 'Mentoring Activities', const MentoringActivitiesPage());
       }
     }
-    // Maintenance Requests is hidden until the feature is built: the page
-    // (admin/maintenance/maintenance_page.dart) has no data behind it yet.
-    // if (rbac.can('maintenance', RbacAction.view)) {
-    //   add(Icons.build_circle_outlined, 'Maintenance Requests', const MaintenancePage());
-    // }
+    if (rbac.can('reports', RbacAction.view)) {
+      add(Icons.bar_chart_outlined, 'Reports', const ReportsPage());
+    }
+    // Proctor, Department Heads and Coordinators set the risk zones.
+    if (rbac.hasPermission('riskzones.manage')) {
+      add(Icons.tune_outlined, 'Risk Zones', const RiskZonesPage());
+    }
+    // Mentee drop requests: the Department Head decides; coordinators and
+    // the Proctor follow them up.
+    if (DropoutService().canViewPage) {
+      add(Icons.person_remove_outlined, 'Drop Requests', const DropoutRequestsPage());
+      add(Icons.person_off_outlined, 'Inactive Students', const InactiveStudentsPage());
+    }
+    // The Proctor sets the mentoring score point table.
+    if (rbac.hasRole && rbac.currentRole.id == RbacService.proctorId) {
+      add(Icons.stars_outlined, 'Score Rules', const ScoreRulesPage());
+    }
+    // Anyone who logs or manages maintenance requests.
+    if (rbac.can('maintenance', RbacAction.create) || rbac.can('maintenance', RbacAction.edit)) {
+      add(Icons.build_circle_outlined, 'Maintenance Requests', const MaintenancePage());
+    }
     if (rbac.hasPermission('settings.manage')) {
       add(Icons.settings_outlined, 'Settings', const SettingsPage());
     }
 
     _navLabels = navItems.map((n) => n.label).toList();
-    pages[homeIndex] = _homePage(role.home, navItems);
+    DashboardNav.register(_openPage, _navLabels);
+    pages[homeIndex] = WithProfileCompletion(child: _homePage(role.home, navItems));
 
     // Profile page as the final element (opened from the top-right ProfileButton, not the sidebar)
     pages.add(StaffProfilePage(user: user));
@@ -220,7 +255,7 @@ class _DashboardPageState extends State<DashboardPage> {
       onProfileTap: () => _onNavigate(pages.length - 1),
       title: headerTitle,
       subtitle: headerSubtitle,
-      child: pages[_selectedIndex < pages.length ? _selectedIndex : 0],
+      child: KeyedSubtree(key: ValueKey('$_selectedIndex|$_visit'), child: pages[_selectedIndex < pages.length ? _selectedIndex : 0]),
     );
   }
 
@@ -233,7 +268,8 @@ class _DashboardPageState extends State<DashboardPage> {
       case RoleHome.adminPanel:
         return AdminPanelDashboardPage(onOpen: _openPage, availablePages: navItems.map((n) => n.label).toSet());
       case RoleHome.coordinator:
-        return CoordinatorDashboardPage(onNavigate: _onNavigate);
+      case RoleHome.oversight:
+        return CoordinatorDashboardPage(onOpen: _openPage, availablePages: navItems.map((n) => n.label).toSet());
       case RoleHome.mentor:
         return MentorDashboardPage(onNavigate: _onNavigate);
       case RoleHome.staff:
@@ -252,6 +288,10 @@ class _DashboardPageState extends State<DashboardPage> {
         return '${role.name} • Admin Panel Workspace';
       case RoleHome.coordinator:
         return '${AppSession().departmentName ?? 'No department assigned'} • Department Coordinator';
+      case RoleHome.oversight:
+        return role.defaultDataScope == 'University'
+            ? 'University-wide overview • ${role.name}'
+            : '${AppSession().departmentName ?? 'No department assigned'} • ${role.name}';
       case RoleHome.mentor:
         return "Here's an overview of your assigned students and mentoring activities.";
       case RoleHome.staff:
@@ -270,6 +310,10 @@ class _DashboardPageState extends State<DashboardPage> {
       const StudentProfilePage(),
     ];
 
+    // Notifications open these pages by name.
+    _navLabels = NotificationTarget.studentPages;
+    DashboardNav.register(_openPage, _navLabels);
+
     return StreamBuilder<StudentPortalData>(
       stream: _studentStream ??= StudentPortalData.stream(),
       builder: (context, snapshot) {
@@ -284,8 +328,19 @@ class _DashboardPageState extends State<DashboardPage> {
           );
         }
         if (!snapshot.hasData) {
-          return const Scaffold(body: Center(child: CircularProgressIndicator()));
+          return const SkeletonScreen();
         }
+        // Dropped for being inactive: only the application to return.
+        if (snapshot.data!.paused) {
+          return StudiesPausedPage(onSignOut: () {
+            AppSession().clear();
+            RbacService().clear();
+            AuthService().signOut();
+            Navigator.of(context).pushReplacementNamed('/');
+          });
+        }
+        // Opening the portal counts as activity.
+        InactivityService().markSelf();
         final profile = snapshot.data!.profile;
         final details = [profile.studentId, profile.program, profile.semester].where((s) => s != '—').join(' • ');
         return StudentPortalScope(
@@ -296,7 +351,15 @@ class _DashboardPageState extends State<DashboardPage> {
             onProfileTap: () => _onNavigate(studentPages.length - 1),
             title: _selectedIndex == 0 ? 'Good day, ${profile.fullName.split(' ').first}.' : null,
             subtitle: _selectedIndex == 0 && details.isNotEmpty ? details : null,
-            child: studentPages[_selectedIndex < studentPages.length ? _selectedIndex : 0],
+            child: Column(children: [
+              if (_selectedIndex == 0) ProfileCompletionCard(record: snapshot.data!.record, student: true),
+              Expanded(
+                child: KeyedSubtree(
+                  key: ValueKey('$_selectedIndex|$_visit'),
+                  child: studentPages[_selectedIndex < studentPages.length ? _selectedIndex : 0],
+                ),
+              ),
+            ]),
           ),
         );
       },
