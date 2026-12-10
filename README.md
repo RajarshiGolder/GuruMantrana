@@ -1,6 +1,7 @@
 # mantrana
 
 Rajarshi Golder's FYDP project.
+Live link: https://mantrana-71007.web.app/
 
 ## Getting Started
 
